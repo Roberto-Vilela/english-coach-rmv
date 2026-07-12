@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" fill="none">
+  <defs>
+    <linearGradient id="text-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="50%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ffb77d"/>
+    </linearGradient>
+    <linearGradient id="sub-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ddc1ae"/>
+      <stop offset="100%" stop-color="#a48c7a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Icon: Simplified hexagon with play -->
+  <g transform="translate(44, 60)">
+    <!-- Hexagon solid -->
+    <polygon points="0,-40 34.64,-20 34.64,20 0,40 -34.64,20 -34.64,-20"
+             fill="#ff8c00" fill-opacity="0.15"/>
+    <!-- Hexagon border -->
+    <polygon points="0,-40 34.64,-20 34.64,20 0,40 -34.64,20 -34.64,-20"
+             fill="none" stroke="#ff8c00" stroke-width="3"/>
+    <!-- Play chevron -->
+    <polygon points="-8,-8 10,0 -8,8" fill="#ff8c00"/>
+    <!-- Sound wave -->
+    <path d="M20,-12 Q28,-12 28,0 Q28,12 20,12" fill="none" stroke="#ffb77d" stroke-width="2" opacity="0.7"/>
+    <path d="M26,-18 Q36,-18 36,0 Q36,18 26,18" fill="none" stroke="#ffb77d" stroke-width="1.5" opacity="0.35"/>
+  </g>
+
+  <!-- Accent bar -->
+  <rect x="108" y="48" width="3" height="30" rx="1.5" fill="#ff8c00"/>
+
+  <!-- Main text: Inglês Coach -->
+  <text x="128" y="62" font-family="Montserrat, sans-serif" font-size="32" font-weight="700"
+        fill="url(#text-grad)" letter-spacing="-0.01em">
+    Inglês Coach
+  </text>
+
+  <!-- RMV -->
+  <text x="128" y="90" font-family="Inter, sans-serif" font-size="20" font-weight="600"
+        fill="url(#sub-grad)" letter-spacing="0.15em">
+    RMV
+  </text>
+
+  <!-- Bottom line -->
+  <rect x="128" y="102" width="80" height="2" rx="1" fill="#ff8c00" opacity="0.5"/>
+</svg>

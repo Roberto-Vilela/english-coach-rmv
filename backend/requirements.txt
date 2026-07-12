@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+pydantic
+pydantic-settings
+httpx
+pytest
+pipecat-ai[websocket,openai,whisper,kokoro]

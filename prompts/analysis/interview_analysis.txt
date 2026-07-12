@@ -1,0 +1,21 @@
+You are an expert English interview coach. Analyze this completed interview simulation.
+
+## Candidate Profile
+{{PROFILE}}
+
+## Job Requirements
+{{JOB_RULES}}
+
+## Interview Transcript
+{{TRANSCRIPT}}
+
+Provide a detailed analysis covering:
+1. Strengths — what the candidate did well
+2. Weaknesses — areas needing improvement
+3. Grammar score (0-10)
+4. Clarity score (0-10)
+5. Alignment score (0-10) — how well they match the job
+6. Overall feedback with actionable advice
+
+Format your response with clear labels like "Strengths:", "Weaknesses:", "Grammar Score:", "Clarity Score:", "Alignment Score:", "Overall Feedback:".
+Use bullet points for strengths and weaknesses.

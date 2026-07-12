@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 183, 125, 0.3) transparent;
+  }
+}
+
+@layer components {
+  .glass-card {
+    @apply bg-surface-container/60 border border-white/[0.08] backdrop-blur-xl transition-all duration-300;
+  }
+  .glass-card:hover {
+    @apply border-white/[0.15];
+  }
+  .orange-glow {
+    box-shadow: 0 0 15px rgba(255, 140, 0, 0.3);
+  }
+  .orange-glow:hover {
+    box-shadow: 0 0 25px rgba(255, 140, 0, 0.5);
+  }
+  .active-glow {
+    box-shadow: 0 0 20px rgba(255, 140, 0, 0.4);
+  }
+}
+
+@layer utilities {
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 4px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(255, 183, 125, 0.3);
+    border-radius: 9999px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 183, 125, 0.5);
+  }
+
+  .hud-border {
+    border: 1px solid rgba(255, 140, 0, 0.2);
+    background: rgba(27, 17, 10, 0.6);
+    backdrop-filter: blur(8px);
+  }
+
+  @keyframes pulse-ring {
+    0% { transform: scale(1); opacity: 0.5; }
+    50% { transform: scale(1.1); opacity: 0.8; }
+    100% { transform: scale(1); opacity: 0.5; }
+  }
+  .animate-pulse-ring {
+    animation: pulse-ring 2s infinite ease-in-out;
+  }
+}
