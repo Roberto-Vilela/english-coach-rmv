@@ -5,15 +5,26 @@ import AudioVisualizer from '../components/AudioVisualizer'
 import AvatarCircle from '../components/AvatarCircle'
 import HUDPanel from '../components/HUDPanel'
 import InterviewSetup from '../components/InterviewSetup'
+import TopBar from '../components/TopBar'
 import useInterview from '../hooks/useInterview'
 import useVoiceWebSocket from '../hooks/useVoiceWebSocket'
+import { getReport, type InterviewContext, type InterviewReport } from '../api/client'
 
 interface SetupData {
   jobTitle: string
   jobDescription: string
-  summary: string
-  experience: string
-  skills: string
+  resumeText: string
+  jobSource: 'url' | 'pdf' | 'text'
+  jobUrl?: string
+  jobText?: string
+  jobPdf?: File
+  resumePdf?: File
+  practiceQuestion?: string
+  customQuestions?: string
+  turnMode: 'automatic' | 'manual'
+  maxQuestions: number
+  context?: InterviewContext
+  personaId?: string
 }
 
 export default function Interview() {
@@ -21,13 +32,31 @@ export default function Interview() {
   const voice = useVoiceWebSocket()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const [starting, setStarting] = useState(false)
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
+  const [report, setReport] = useState<InterviewReport | null>(null)
+  const [reportLoading, setReportLoading] = useState(false)
+  const [reportError, setReportError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (voice.answerDeadline === null) {
+      setSecondsLeft(null)
+      return
+    }
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((voice.answerDeadline! - Date.now()) / 1000))
+      setSecondsLeft(remaining)
+    }
+    tick()
+    const intervalId = window.setInterval(tick, 250)
+    return () => window.clearInterval(intervalId)
+  }, [voice.answerDeadline])
 
   const handleStart = async (data: SetupData) => {
     setStarting(true)
     try {
       const result = await interview.start(data)
       if (!result?.ws_url) return
-      await voice.connect(result.ws_url)
+      await voice.connect(result.ws_url, data.turnMode)
     } catch (error) {
       // The voice hook stores the user-facing error shown by InterviewSetup.
       console.error('Failed to start voice interview:', error)
@@ -40,15 +69,32 @@ export default function Interview() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [voice.messages])
 
-  if (interview.status === 'idle' || interview.status === 'setup' || (!voice.botReady && voice.status !== 'opening' && voice.status !== 'connecting' && interview.status !== 'completed')) {
+  useEffect(() => {
+    if (voice.status !== 'completed' || !interview.sessionId || report || reportLoading) return
+
+    setReportLoading(true)
+    setReportError(null)
+    getReport(interview.sessionId)
+      .then(setReport)
+      .catch(() => setReportError('The interview ended, but the final analysis could not be loaded.'))
+      .finally(() => setReportLoading(false))
+  }, [interview.sessionId, report, reportLoading, voice.status])
+
+  const showSetup = (interview.status === 'idle' || interview.status === 'setup') &&
+    !(voice.botReady || voice.status === 'opening' || voice.status === 'connecting')
+  if (showSetup) {
     return (
-      <div className="ml-20 md:ml-64 min-h-screen flex items-center justify-center bg-background p-6">
-        <InterviewSetup
-          onStart={handleStart}
-          loading={interview.loading || starting}
-          micError={voice.error}
-        />
-      </div>
+      <>
+        <TopBar />
+        <div className="min-h-screen flex items-center bg-background p-6 md:p-10 pt-24 md:pt-28">
+          <InterviewSetup
+            onStart={handleStart}
+            onPrepare={interview.prepare}
+            loading={interview.loading || starting}
+            micError={voice.error}
+          />
+        </div>
+      </>
     )
   }
 
@@ -59,6 +105,7 @@ export default function Interview() {
       case 'listening': return 'Listening...'
       case 'speaking': return 'Speaking...'
       case 'processing': return 'Analyzing your answer...'
+      case 'completed': return 'Interview complete'
       case 'error': return 'Voice Error'
       default: return 'Ready'
     }
@@ -85,14 +132,15 @@ export default function Interview() {
           <img src="/logo-icon.svg" alt="Inglês Coach RMV" className="h-6 w-auto md:hidden" />
           <img src="/logo.svg" alt="Inglês Coach RMV" className="hidden md:block h-7 w-auto" />
         </div>
-        <div className="flex items-center gap-2 text-xs text-on-surface-variant font-label-md">
+        <div className="flex items-center gap-2 text-xs text-on-surface-variant font-label-md" aria-live="polite" aria-label={`Status: ${voiceStatusLabel()}`}>
           <span className={`w-2 h-2 rounded-full ${
               voice.status === 'listening' ? 'bg-green-500 animate-pulse' :
               voice.status === 'speaking' ? 'bg-primary' :
               voice.status === 'opening' || voice.status === 'connecting' ? 'bg-yellow-500' :
-              voice.status === 'processing' ? 'bg-blue-400 animate-pulse' :
+            voice.status === 'processing' ? 'bg-blue-400 animate-pulse' :
+              voice.status === 'completed' ? 'bg-green-500' :
               'bg-on-surface-variant'
-          }`} />
+          }`} aria-hidden="true" />
           <span>{voiceStatusLabel()}</span>
         </div>
       </motion.header>
@@ -101,7 +149,7 @@ export default function Interview() {
         <motion.div className="w-full max-w-3xl pt-4">
           <div className="max-h-[260px] overflow-y-auto custom-scrollbar space-y-2 px-2">
             {voice.messages.map((msg, i) => (
-              <div key={i} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div key={`${msg.role}-${i}`} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`max-w-[80%] px-4 py-2 rounded-xl text-sm leading-relaxed ${
                   msg.role === 'user'
                     ? 'bg-primary-container/20 border border-primary/20 text-on-surface'
@@ -129,10 +177,48 @@ export default function Interview() {
             )}
             <div ref={messagesEndRef} />
           </div>
+
+          {voice.status === 'completed' && (
+            <div className="mt-5 rounded-2xl border border-primary/20 bg-surface-container-low/80 p-5 space-y-4">
+              <div>
+                <p className="text-xs font-bold tracking-widest text-primary uppercase">Interview Analysis</p>
+                <h2 className="text-xl font-bold text-on-surface mt-1">Your coaching report</h2>
+              </div>
+              {reportLoading && <p className="text-sm text-on-surface-variant">Analyzing your interview...</p>}
+              {reportError && <p className="text-sm text-red-400">{reportError}</p>}
+              {report && (
+                <div className="space-y-4 text-sm">
+                  <p className="text-on-surface-variant">{report.overall_feedback}</p>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <ReportList title="Strengths" items={report.strengths ?? []} />
+                    <ReportList title="Priority actions" items={report.priority_actions ?? report.weaknesses ?? []} />
+                  </div>
+                  {report.specific_examples && report.specific_examples.length > 0 && (
+                    <ReportList title="Specific examples from your answers" items={report.specific_examples} />
+                  )}
+                  {report.sentence_corrections && report.sentence_corrections.length > 0 && (
+                    <ReportList title="Sentence corrections" items={report.sentence_corrections} />
+                  )}
+                  {report.recommended_answer_structure && (
+                    <p className="text-on-surface-variant">
+                      <span className="font-semibold text-on-surface">Recommended structure: </span>
+                      {report.recommended_answer_structure}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </motion.div>
 
         <div className="w-full max-w-4xl flex items-center justify-center gap-4 md:gap-8 py-6">
-          <AvatarCircle type="ai" name="COACH" speaking={voice.status === 'speaking' || voice.status === 'opening'} />
+          <AvatarCircle
+            type="ai"
+            name="COACH"
+            speaking={voice.status === 'speaking' || voice.status === 'opening'}
+            onClick={voice.turnMode === 'manual' ? voice.endUserTurn : undefined}
+            active={voice.turnMode === 'manual' && voice.status === 'listening'}
+          />
           <AudioVisualizer />
           <AvatarCircle type="user" name="YOU" speaking={voice.status === 'listening'} />
         </div>
@@ -163,10 +249,29 @@ export default function Interview() {
              voice.status === 'listening' ? 'YOUR TURN TO SPEAK...' :
              voice.status === 'speaking' ? 'COACH IS SPEAKING...' :
              voice.status === 'processing' ? 'COACH IS ANALYZING...' :
+             voice.status === 'completed' ? 'INTERVIEW COMPLETE' :
              voice.status === 'connecting' ? 'CONNECTING TO PIPECAT...' :
              voice.status === 'error' ? 'VOICE CONNECTION FAILED' :
              'READY'}
           </p>
+
+          {secondsLeft !== null && (
+            <div
+              className={`flex items-center gap-2 px-3 py-1 rounded-full border font-label-sm tabular-nums ${
+                secondsLeft === 0
+                  ? 'border-red-500/60 bg-red-500/20 text-red-300'
+                  : secondsLeft <= 15
+                  ? 'border-red-500/40 bg-red-500/10 text-red-400'
+                  : secondsLeft <= 30
+                  ? 'border-yellow-500/40 bg-yellow-500/10 text-yellow-400'
+                  : 'border-white/10 bg-surface-container-high/40 text-on-surface-variant'
+              }`}
+              title="Time left before the coach steps in to help you wrap up your answer"
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${secondsLeft === 0 ? 'bg-red-300' : 'bg-current'} animate-pulse`} />
+              <span>{secondsLeft === 0 ? "TIME'S UP — WAITING FOR COACH..." : `${secondsLeft}s to answer`}</span>
+            </div>
+          )}
         </motion.div>
 
         <HUDPanel
@@ -178,5 +283,16 @@ export default function Interview() {
         />
       </div>
     </motion.div>
+  )
+}
+
+function ReportList({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div>
+      <h3 className="font-semibold text-on-surface mb-1">{title}</h3>
+      <ul className="list-disc pl-5 space-y-1 text-on-surface-variant">
+        {items.map((item, index) => <li key={`${title}-${index}`}>{item}</li>)}
+      </ul>
+    </div>
   )
 }

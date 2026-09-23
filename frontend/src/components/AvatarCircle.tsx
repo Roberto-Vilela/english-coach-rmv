@@ -3,6 +3,8 @@ interface Props {
   name: string
   imageUrl?: string
   speaking?: boolean
+  onClick?: () => void
+  active?: boolean
 }
 
 export default function AvatarCircle({
@@ -10,6 +12,8 @@ export default function AvatarCircle({
   name,
   imageUrl,
   speaking = false,
+  onClick,
+  active = false,
 }: Props) {
   const isAI = type === 'ai'
 
@@ -21,18 +25,21 @@ export default function AvatarCircle({
           <div className="absolute inset-0 bg-primary/20 rounded-full blur-2xl animate-pulse-ring opacity-60" />
         )}
 
-        {/* Ping ring */}
         {speaking && (
-          <div className="absolute -inset-2 border-2 border-primary rounded-full animate-ping opacity-20" />
+          <div className="absolute -inset-2 border-2 border-primary rounded-full animate-ping opacity-20" aria-hidden="true" />
         )}
 
         {/* Avatar */}
-        <div
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={!onClick}
+          title={onClick ? 'Click to finish your answer' : undefined}
           className={`relative w-20 h-20 md:w-28 md:h-28 rounded-full border-[3px] p-[2px] ${
             isAI
               ? 'border-primary ring-4 ring-primary/10 bg-surface'
               : 'border-outline/40 ring-4 ring-white/5 bg-surface'
-          }`}
+          } ${onClick ? 'cursor-pointer hover:scale-105 transition-transform' : 'cursor-default'} ${active ? 'ring-4 ring-primary/40' : ''}`}
         >
           <div
             className={`w-full h-full rounded-full flex items-center justify-center overflow-hidden ${
@@ -51,7 +58,7 @@ export default function AvatarCircle({
               </span>
             )}
           </div>
-        </div>
+        </button>
       </div>
 
       <span
@@ -61,6 +68,11 @@ export default function AvatarCircle({
       >
         {name}
       </span>
+      {active && (
+        <span className="text-[10px] text-primary font-bold tracking-widest uppercase">
+          Click to finish
+        </span>
+      )}
     </div>
   )
 }

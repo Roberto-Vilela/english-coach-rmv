@@ -1,13 +1,17 @@
 import { lazy, Suspense, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import ErrorBoundary from './components/ErrorBoundary'
 import Sidebar from './components/Sidebar'
 import TopBar from './components/TopBar'
 import FAB from './components/FAB'
 
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Interview = lazy(() => import('./pages/Interview'))
+const Writing = lazy(() => import('./pages/Writing'))
+const Settings = lazy(() => import('./pages/Settings'))
+const Logs = lazy(() => import('./pages/Logs'))
 
-type Page = 'dashboard' | 'interview' | 'writing' | 'resumes' | 'activities'
+type Page = 'dashboard' | 'interview' | 'writing' | 'settings' | 'logs'
 
 function LoadingFallback() {
   return (
@@ -45,31 +49,50 @@ export default function App() {
             </Suspense>
           </main>
         )
+      case 'writing':
+        return (
+          <Suspense fallback={<LoadingFallback />}>
+            <Writing />
+          </Suspense>
+        )
+      case 'settings':
+        return (
+          <Suspense fallback={<LoadingFallback />}>
+            <Settings />
+          </Suspense>
+        )
+      case 'logs':
+        return (
+          <Suspense fallback={<LoadingFallback />}>
+            <Logs />
+          </Suspense>
+        )
       default:
         return null
     }
   }
 
   return (
-    <div className="bg-background text-on-background min-h-screen">
-      <Sidebar currentPage={currentPage} onNavigate={setCurrentPage} />
+    <ErrorBoundary>
+      <div className="bg-background text-on-background min-h-screen">
+        <Sidebar currentPage={currentPage} onNavigate={setCurrentPage} />
 
-      {/* TopBar only for non-interview pages */}
-      {currentPage !== 'interview' && <TopBar />}
+        {currentPage !== 'interview' && <TopBar />}
 
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={currentPage}
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -20 }}
-          transition={{ duration: 0.2 }}
-        >
-          {renderPage()}
-        </motion.div>
-      </AnimatePresence>
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={currentPage}
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            transition={{ duration: 0.2 }}
+          >
+            {renderPage()}
+          </motion.div>
+        </AnimatePresence>
 
-      {currentPage === 'dashboard' && <FAB />}
-    </div>
+        {currentPage === 'dashboard' && <FAB />}
+      </div>
+    </ErrorBoundary>
   )
 }

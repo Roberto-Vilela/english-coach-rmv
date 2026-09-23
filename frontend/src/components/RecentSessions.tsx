@@ -43,7 +43,7 @@ export default function RecentSessions({ sessions }: Props) {
           const c = colorMap[session.color]
           return (
             <motion.div
-              key={i}
+              key={session.title}
               initial={{ opacity: 0, x: -20 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.2 + i * 0.1 }}

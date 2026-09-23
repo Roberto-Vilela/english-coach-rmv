@@ -1,22 +1,35 @@
 import { useState, useCallback } from 'react'
 import {
+  prepareInterviewInput,
   startInterview,
   endInterview,
+  type InterviewPrepareResponse,
   type InterviewStartResponse,
+  type InterviewContext,
 } from '../api/client'
 
 interface SetupData {
   jobTitle: string
   jobDescription: string
-  summary: string
-  experience: string
-  skills: string
+  resumeText: string
+  jobSource: 'url' | 'pdf' | 'text'
+  jobUrl?: string
+  jobText?: string
+  jobPdf?: File
+  resumePdf?: File
+  practiceQuestion?: string
+  customQuestions?: string
+  turnMode?: 'automatic' | 'manual'
+  maxQuestions?: number
+  context?: InterviewContext
+  personaId?: string
 }
 
 interface InterviewHook {
   sessionId: string | null
   status: 'idle' | 'setup' | 'in_progress' | 'completed'
   start: (data: SetupData) => Promise<InterviewStartResponse | null>
+  prepare: (data: SetupData) => Promise<InterviewPrepareResponse>
   end: () => Promise<void>
   loading: boolean
   setupData: SetupData | null
@@ -32,14 +45,32 @@ export default function useInterview(): InterviewHook {
     setLoading(true)
     setSetupData(data)
 
-    // Build the profile string from form data
-    const profile = `${data.summary}\n\nExperience: ${data.experience}\n\nSkills: ${data.skills}`
-    const jobRules = `${data.jobTitle}\n${data.jobDescription}`
+    const profile = data.resumeText
+    const jobRules = `${data.jobTitle}\n${data.jobDescription}`.trim()
+    // Stable anonymous id so sessions can be linked to the same learner
+    // across visits without any login step.
+    let userId: string | null = null
+    try {
+      userId = window.localStorage.getItem('eco_user_id')
+      if (!userId) {
+        userId = `user_${Math.random().toString(36).slice(2, 10)}`
+        window.localStorage.setItem('eco_user_id', userId)
+      }
+    } catch {
+      userId = null
+    }
 
     try {
       const res = await startInterview({
         user_profile: profile,
         job_rules: jobRules,
+        user_id: userId || undefined,
+        practice_question: data.practiceQuestion || undefined,
+        custom_questions: data.customQuestions || undefined,
+        turn_mode: data.turnMode || 'automatic',
+        max_questions: data.maxQuestions || 10,
+        structured_context: data.context,
+        persona_id: data.personaId,
       })
       setSessionId(res.session_id)
       setStatus('in_progress')
@@ -52,15 +83,31 @@ export default function useInterview(): InterviewHook {
     }
   }, [])
 
+  const prepare = useCallback(async (data: SetupData) => {
+    if (!data.resumePdf) throw new Error('Upload your resume PDF.')
+    return prepareInterviewInput({
+      job_source: data.jobSource,
+      persona_id: data.personaId,
+      job_url: data.jobUrl,
+      job_text: data.jobText,
+      job_pdf: data.jobPdf,
+      resume_pdf: data.resumePdf,
+    })
+  }, [])
+
   const end = useCallback(async () => {
-    if (!sessionId) return
     try {
-      await endInterview(sessionId)
-      setStatus('completed')
+      if (sessionId) {
+        await endInterview(sessionId)
+      }
     } catch {
-      // ignore
+      // The local session must still return to setup if the API is unavailable.
+    } finally {
+      setSessionId(null)
+      setSetupData(null)
+      setStatus('setup')
     }
   }, [sessionId])
 
-  return { sessionId, status, start, end, loading, setupData }
+  return { sessionId, status, start, prepare, end, loading, setupData }
 }

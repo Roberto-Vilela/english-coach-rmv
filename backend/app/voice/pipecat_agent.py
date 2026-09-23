@@ -1,12 +1,57 @@
-from typing import Any
+import asyncio
 import logging
+import time
+from typing import Any
 
 from fastapi import WebSocket
 
-from app.services.interview_coach import get_session, respond
-
+from app.core.config import settings
+from app.services.interview_coach import (
+    DEFAULT_SILENCE_CHECKIN,
+    _parse_custom_items,
+    generate_silence_checkin,
+    get_session,
+    record_fallback_turn,
+    record_opening_turn,
+    respond,
+)
+from app.voice.processors import (
+    ANSWER_HARD_LIMIT_SECS,
+    ANSWER_SILENCE_SECS,
+    LLM_CALL_TIMEOUT_SECS,
+    VAD_MIN_VOLUME,
+    VAD_START_SECS,
+    VAD_STOP_SECS,
+    AnswerTimer,
+    InterviewResponseProcessor,
+    MicGateProcessor,
+    SpeechWindow,
+    sanitize_for_tts,
+    split_for_tts,
+)
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)-8s | %(name)s: %(message)s"))
+    logger.addHandler(_handler)
+
+# Loading Whisper/Kokoro happens on a worker thread so a slow model download or
+# load can never block the FastAPI event loop and freeze every HTTP endpoint.
+MODEL_LOAD_TIMEOUT_SECS = 300
+
+# Marker used to identify an escalation turn (complete model answer delivered).
+# The escalation prompt in interview_coach forces exactly this opening phrase,
+# and the code fallback also starts with it.
+ESCALATION_ANSWER_PREFIXES = (
+    "Here is a complete answer you could give:",
+    "Let me show you one way to say that.",
+)
+
+
+def _is_escalation_text(text: str) -> bool:
+    return any(prefix in text for prefix in ESCALATION_ANSWER_PREFIXES)
 
 
 def _build_opening_message(session_id: str) -> str:
@@ -15,6 +60,25 @@ def _build_opening_message(session_id: str) -> str:
         raise ValueError(f"Session {session_id} not found")
 
     role = session.target_role or "this role"
+
+    if session.custom_questions:
+        # Speak custom questions one at a time: the opening carries only the
+        # first item. The backend advances custom_question_index as questions
+        # complete; concatenating the whole field here made the coach read
+        # every custom question at once.
+        items = session.custom_question_items or _parse_custom_items(session.custom_questions)
+        first_custom = items[0] if items else session.custom_questions.strip()
+        return (
+            f"Hello. I'm your interview coach. I see you're applying for {role}. "
+            f"I have a prepared question to start with. {first_custom}"
+        )
+
+    if session.practice_question:
+        return (
+            f"Hello. I'm your interview coach. I see you're applying for {role}. "
+            f"Today we're going to focus on practicing this question: {session.practice_question}"
+        )
+
     return (
         f"Hello. I'm your interview coach. I see you're applying for {role}. "
         "Let's start with a brief introduction about your background and why you're interested."
@@ -23,10 +87,12 @@ def _build_opening_message(session_id: str) -> str:
 
 async def run_pipecat_interview(websocket: WebSocket, session_id: str):
     try:
-        from pipecat.frames.frames import TTSSpeakFrame, TranscriptionFrame
+        from pipecat.audio.vad.silero import SileroVADAnalyzer
+        from pipecat.audio.vad.vad_analyzer import VADParams
+        from pipecat.frames.frames import TTSSpeakFrame
         from pipecat.pipeline.pipeline import Pipeline
         from pipecat.pipeline.worker import PipelineParams, PipelineWorker
-        from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+        from pipecat.processors.audio.vad_processor import VADProcessor
         from pipecat.serializers.protobuf import ProtobufFrameSerializer
         from pipecat.services.kokoro.tts import KokoroTTSService
         from pipecat.services.whisper.stt import WhisperSTTService
@@ -44,6 +110,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
     session = get_session(session_id)
     if not session:
         raise ValueError(f"Session {session_id} not found")
+    turn_mode = session.turn_mode
 
     logger.info("Preparing Pipecat voice services for session %s", session_id)
 
@@ -53,67 +120,145 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             audio_in_enabled=True,
             audio_out_enabled=True,
             add_wav_header=False,
-            audio_in_stream_on_start=False,
+            audio_in_stream_on_start=True,
             serializer=ProtobufFrameSerializer(),
         ),
     )
 
-    # Both services load local models during construction. Keeping this before
-    # the runner starts makes startup failures deterministic and traceable.
-    logger.info("Loading Whisper STT model for session %s", session_id)
-    stt = WhisperSTTService(model="base", device="auto")
-    logger.info("Loading Kokoro TTS model for session %s", session_id)
-    tts = KokoroTTSService(
-        settings=KokoroTTSService.Settings(
-            voice="af_heart",
-        )
+    vad = VADProcessor(
+        vad_analyzer=SileroVADAnalyzer(
+            params=VADParams(
+                start_secs=VAD_START_SECS,
+                stop_secs=VAD_STOP_SECS,
+                min_volume=VAD_MIN_VOLUME,
+            )
+        ),
     )
+
+    logger.info("Loading Whisper STT model for session %s", session_id)
+    try:
+        stt = await asyncio.wait_for(
+            asyncio.to_thread(
+                lambda: WhisperSTTService(
+                    # The multilingual small model keeps Portuguese/English
+                    # coverage while reducing CPU transcription latency versus
+                    # medium, which is important for natural turn-taking.
+                    settings=WhisperSTTService.Settings(model=settings.whisper_model),
+                    device=settings.whisper_device,
+                    compute_type=settings.whisper_compute_type,
+                )
+            ),
+            timeout=MODEL_LOAD_TIMEOUT_SECS,
+        )
+    except asyncio.TimeoutError:
+        raise RuntimeError(
+            "Whisper STT model load exceeded timeout. Check that the model "
+            "download completed (see backend logs)."
+        ) from None
+    logger.info("Loading Kokoro TTS model for session %s", session_id)
+    try:
+        tts = await asyncio.wait_for(
+            asyncio.to_thread(
+                lambda: KokoroTTSService(settings=KokoroTTSService.Settings(voice="af_heart"))
+            ),
+            timeout=MODEL_LOAD_TIMEOUT_SECS,
+        )
+    except asyncio.TimeoutError:
+        raise RuntimeError(
+            "Kokoro TTS model load exceeded timeout. Check the model files in "
+            "the Pipecat cache (see backend logs)."
+        ) from None
 
     logger.info("Pipecat voice services are ready for session %s", session_id)
 
-    class InterviewResponseProcessor(FrameProcessor):
-        def __init__(self, session_id: str):
-            super().__init__(enable_direct_mode=True)
-            self._session_id = session_id
-            self._seen_transcription_ids: set[int] = set()
+    speech_window = SpeechWindow()
+    answer_timer = AnswerTimer()
+    hard_cap_task_ref: list[Any] = [None]
+    silence_task_ref: list[Any] = [None]
+    disconnected_ref: list[bool] = [False]
+    respond_lock = asyncio.Lock()
 
-        async def process_frame(self, frame: Any, direction: FrameDirection):
-            await super().process_frame(frame, direction)
+    mic_gate = MicGateProcessor(session_id, speech_window)
 
-            if isinstance(frame, TranscriptionFrame):
-                text = frame.text.strip()
-                if frame.finalized and text and frame.id not in self._seen_transcription_ids:
-                    self._seen_transcription_ids.add(frame.id)
-                    logger.info("Transcribed user utterance for session %s: %s", self._session_id, text)
-                    try:
-                        session = respond(self._session_id, text)
-                        response_text = session.turns[-1].content if session.turns else ""
-                    except Exception:
-                        logger.exception(
-                            "Interview response generation failed for session %s", self._session_id
-                        )
-                        response_text = (
-                            "I had trouble generating the next question. "
-                            "Please try that again."
-                        )
+    def _begin_bot_turn(text: str, arm_answer_timer: bool = True) -> str:
+        is_escalation = _is_escalation_text(text)
+        text = sanitize_for_tts(text)
+        tts_dur = InterviewResponseProcessor.estimate_duration(text)
+        now = time.monotonic()
+        speech_window.last_response_sent_at = now
+        # mic_mute_dur gates RAW mic audio only and must cover the estimated
+        # speaking time plus a small acoustic tail for synthesis/transport
+        # latency — never the VAD padding. Including VAD_STOP_SECS here kept
+        # the mic blocked seconds after the coach audibly finished, clipping
+        # the start of the candidate's answer. The VAD padding belongs only
+        # to transcript_guard_dur, which filters already-finalized
+        # transcripts and never gates raw audio.
+        speech_window.mic_mute_dur = tts_dur + 1.8
+        speech_window.transcript_guard_dur = speech_window.mic_mute_dur + VAD_STOP_SECS
+        response_processor._last_bot_text = text
 
-                    if response_text:
-                        logger.info(
-                            "Queueing interview response for session %s: %s",
-                            self._session_id,
-                            response_text,
-                        )
-                        await self.push_frame(frame, direction)
-                        await self.push_frame(TTSSpeakFrame(text=response_text), FrameDirection.DOWNSTREAM)
-                        return
+        prev_task = hard_cap_task_ref[0]
+        if prev_task is not None and not prev_task.done():
+            prev_task.cancel()
+        prev_silence = silence_task_ref[0]
+        if prev_silence is not None and not prev_silence.done():
+            prev_silence.cancel()
 
-            await self.push_frame(frame, direction)
+        answer_timer.turn_id += 1
+        turn_id = answer_timer.turn_id
+        answer_timer.turn_started_at = now + tts_dur
+        answer_timer.latest_partial_text = ""
+        answer_timer.last_user_speech_at = now
+
+        if turn_mode == "manual" or not arm_answer_timer or disconnected_ref[0]:
+            # A disconnected client must never get a freshly re-armed
+            # watchdog: without this guard, _hard_cap_watchdog's own
+            # nudge-and-rearm cycle below keeps recreating itself forever,
+            # since on_client_disconnected only fires once and can lose the
+            # race against an in-flight rearm.
+            hard_cap_task_ref[0] = None
+            silence_task_ref[0] = None
+        else:
+            hard_cap_task_ref[0] = asyncio.create_task(
+                _hard_cap_watchdog(turn_id, now + tts_dur + ANSWER_HARD_LIMIT_SECS)
+            )
+            if is_escalation:
+                # After delivering the complete model answer and asking the
+                # candidate to repeat it in their own words, the candidate needs
+                # time to absorb the answer and prepare. Do NOT interrupt them a
+                # few seconds later with a "take your time / repeat the question?"
+                # nudge that contradicts what was just asked. The 90s hard cap
+                # still guards against full silence.
+                silence_task_ref[0] = None
+                logger.info(
+                    "Not arming silence watchdog after escalation turn for session %s",
+                    session_id,
+                )
+            else:
+                silence_task_ref[0] = asyncio.create_task(
+                    _silence_watchdog(turn_id, now + tts_dur + ANSWER_SILENCE_SECS)
+                )
+
+        return text
+
+    response_processor = InterviewResponseProcessor(
+        session_id=session_id,
+        speech_window=speech_window,
+        answer_timer=answer_timer,
+        respond_lock=respond_lock,
+        hard_cap_task_ref=hard_cap_task_ref,
+        worker=None,
+        begin_bot_turn=_begin_bot_turn,
+        turn_mode=turn_mode,
+    )
 
     pipeline = Pipeline(
         [
             transport.input(),
+            mic_gate,
+            vad,
             stt,
-            InterviewResponseProcessor(session_id),
+            response_processor,
             tts,
             transport.output(),
         ]
@@ -126,15 +271,225 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             audio_out_sample_rate=16000,
         ),
     )
+    response_processor._worker = worker
     opening_sent = False
+
+    async def _hard_cap_watchdog(turn_id: int, fire_at: float) -> None:
+        delay = fire_at - time.monotonic()
+        if delay > 0:
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                return
+
+        if answer_timer.turn_id != turn_id or disconnected_ref[0]:
+            return
+
+        current_session = get_session(session_id)
+        if not current_session or current_session.status == "completed" or turn_mode == "manual":
+            return
+
+        async with respond_lock:
+            if answer_timer.turn_id != turn_id or disconnected_ref[0]:
+                return
+
+            partial_text = answer_timer.latest_partial_text.strip()
+            logger.info(
+                "Answer hard time limit (%.0fs) reached for session %s; "
+                "forcing turn with partial text: \"%s\"",
+                ANSWER_HARD_LIMIT_SECS,
+                session_id,
+                partial_text[:80],
+            )
+
+            if not partial_text:
+                # Empty hard cap: the candidate said nothing usable. Record the
+                # nudge as an assistant turn (previously it was spoken but
+                # never recorded, leaving no next question and stalling the
+                # session) and re-arm the timer so the conversation continues.
+                nudge = (
+                    "I haven't heard a complete answer. Let's move on for now. "
+                    "Could you tell me about a specific project you worked on "
+                    "that relates to this role?"
+                )
+                record_fallback_turn(session_id, nudge)
+                spoken = _begin_bot_turn(nudge, arm_answer_timer=True)
+                await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+                return
+
+            coaching_hint = (
+                f"The candidate has been asked for an answer for over {ANSWER_HARD_LIMIT_SECS:.0f} "
+                "seconds without a cleanly finalized response. Kindly acknowledge what they've "
+                "shared so far, help them structure a concise answer, then move the interview "
+                "forward with your next question."
+            )
+
+            llm_started_at = time.monotonic()
+            session = None
+            try:
+                session = await asyncio.wait_for(
+                    respond(session_id, partial_text, coaching_hint=coaching_hint),
+                    timeout=LLM_CALL_TIMEOUT_SECS,
+                )
+                response_text = session.turns[-1].content if session.turns else ""
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Hard-cap LLM call timed out after %.0fs for session %s",
+                    time.monotonic() - llm_started_at,
+                    session_id,
+                )
+                response_text = "Let's pause there for a moment. Could you give me a brief, focused answer?"
+                record_fallback_turn(session_id, response_text)
+            except Exception:
+                logger.exception("Hard-cap response generation failed for session %s", session_id)
+                response_text = "Let's pause there for a moment. Could you give me a brief, focused answer?"
+                record_fallback_turn(session_id, response_text)
+            else:
+                logger.info(
+                    "Hard-cap LLM call took %.1fs for session %s",
+                    time.monotonic() - llm_started_at,
+                    session_id,
+                )
+
+            if answer_timer.turn_id != turn_id:
+                return
+
+            if response_text:
+                session_completed = session is not None and session.status == "completed"
+                spoken = _begin_bot_turn(response_text, arm_answer_timer=not session_completed)
+                await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+                if session_completed:
+                    await worker.rtvi.send_server_message({"type": "interview-completed"})
+
+    async def _silence_watchdog(turn_id: int, fire_at: float) -> None:
+        delay = fire_at - time.monotonic()
+        if delay > 0:
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                return
+
+        if answer_timer.turn_id != turn_id or disconnected_ref[0]:
+            return
+
+        current_session = get_session(session_id)
+        if not current_session or current_session.status == "completed" or turn_mode == "manual":
+            return
+
+        if time.monotonic() - speech_window.last_response_sent_at < speech_window.mic_mute_dur:
+            logger.info(
+                "Skipping silence interjection for session %s: bot may still be speaking",
+                session_id,
+            )
+            return
+
+        if answer_timer.last_user_speech_at >= answer_timer.turn_started_at:
+            logger.info(
+                "Skipping silence interjection for session %s: user already speaking",
+                session_id,
+            )
+            return
+
+        if answer_timer.silence_nudges >= 2:
+            logger.info(
+                "Skipping silence interjection for session %s: already nudged %d times",
+                session_id,
+                answer_timer.silence_nudges,
+            )
+            return
+
+        async with respond_lock:
+            if answer_timer.turn_id != turn_id or disconnected_ref[0]:
+                return
+            current_session = get_session(session_id)
+            if not current_session or current_session.status == "completed":
+                return
+            if answer_timer.last_user_speech_at >= answer_timer.turn_started_at:
+                return
+
+            answer_timer.silence_nudges += 1
+            logger.info(
+                "Silence interjection %d for session %s (no speech for %.0fs)",
+                answer_timer.silence_nudges,
+                session_id,
+                ANSWER_SILENCE_SECS,
+            )
+            llm_started_at = time.monotonic()
+            try:
+                checkin_text = await asyncio.wait_for(
+                    generate_silence_checkin(session_id),
+                    timeout=min(LLM_CALL_TIMEOUT_SECS, 20.0),
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Silence check-in LLM call timed out after %.0fs for session %s",
+                    time.monotonic() - llm_started_at,
+                    session_id,
+                )
+                checkin_text = DEFAULT_SILENCE_CHECKIN
+            except Exception:
+                logger.exception("Silence check-in generation failed for session %s", session_id)
+                checkin_text = DEFAULT_SILENCE_CHECKIN
+            else:
+                logger.info(
+                    "Silence check-in LLM call took %.1fs for session %s",
+                    time.monotonic() - llm_started_at,
+                    session_id,
+                )
+
+            if answer_timer.turn_id != turn_id:
+                return
+            if not checkin_text:
+                checkin_text = DEFAULT_SILENCE_CHECKIN
+
+            current_session = get_session(session_id)
+            spoken = _begin_bot_turn(checkin_text, arm_answer_timer=current_session.status != "completed")
+            await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+
+    async def finalize_manual_turn() -> None:
+        if turn_mode != "manual":
+            return
+        current_session = get_session(session_id)
+        if not current_session or current_session.status == "completed":
+            return
+
+        try:
+            await asyncio.wait_for(response_processor._manual_text_event.wait(), timeout=5.0)
+        except asyncio.TimeoutError:
+            logger.info("Manual turn requested without a finalized transcript for session %s", session_id)
+
+        text = response_processor._manual_latest_text.strip() or answer_timer.latest_partial_text.strip()
+        response_processor._manual_text_event.clear()
+        if not text:
+            await worker.rtvi.send_server_message({"type": "manual-turn-empty"})
+            return
+
+        async with respond_lock:
+            current_session = get_session(session_id)
+            if not current_session or current_session.status == "completed":
+                return
+            try:
+                current_session = await asyncio.wait_for(
+                    respond(session_id, text),
+                    timeout=LLM_CALL_TIMEOUT_SECS,
+                )
+                response_text = current_session.turns[-1].content if current_session.turns else ""
+            except asyncio.TimeoutError:
+                response_text = "Sorry, that took me a bit longer than expected. Could you say that again?"
+            except Exception:
+                logger.exception("Manual interview response failed for session %s", session_id)
+                response_text = "I had trouble generating the next question. Please try that again."
+
+            if not response_text:
+                return
+            spoken = _begin_bot_turn(response_text, arm_answer_timer=current_session.status != "completed")
+            await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+            if current_session.status == "completed":
+                await worker.rtvi.send_server_message({"type": "interview-completed"})
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport: Any, client: Any):
         logger.info("Pipecat client connected for session %s", session_id)
-        # The RTVI client sends `client-ready` after the websocket is up.
-        # Web voice bots should wait for that handshake before asking the LLM
-        # to speak, otherwise the ready/bot-ready lifecycle can race the first
-        # turn and surface as a generic client error.
 
     @worker.rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi: Any):
@@ -146,11 +501,27 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
         opening_sent = True
         opening_text = _build_opening_message(session_id)
         logger.info("Queueing opening speech for session %s", session_id)
-        await worker.queue_frames([TTSSpeakFrame(text=opening_text)])
+        record_opening_turn(session_id, opening_text)
+        spoken = _begin_bot_turn(opening_text)
+        await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+
+    @worker.rtvi.event_handler("on_client_message")
+    async def on_client_message(rtvi: Any, message: Any):
+        if getattr(message, "type", "") != "manual-turn-complete":
+            return
+        logger.info("Manual turn completion requested for session %s", session_id)
+        await finalize_manual_turn()
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport: Any, client: Any):
         logger.info("Pipecat client disconnected for session %s", session_id)
+        disconnected_ref[0] = True
+        prev_task = hard_cap_task_ref[0]
+        if prev_task is not None and not prev_task.done():
+            prev_task.cancel()
+        prev_silence = silence_task_ref[0]
+        if prev_silence is not None and not prev_silence.done():
+            prev_silence.cancel()
         await worker.cancel()
 
     @worker.event_handler("on_pipeline_error")

@@ -32,10 +32,14 @@ export default function HUDPanel({ listening, onEndSession }: Props) {
       {/* Controls */}
       <div className="hud-border p-3 rounded-2xl flex items-center justify-center gap-4">
         <button
+          type="button"
+          disabled
+          aria-label="Microphone control unavailable"
+          title="Microphone is controlled automatically by the voice interview"
           className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
             listening
               ? 'text-error bg-error/10'
-              : 'text-on-surface-variant hover:bg-white/5 hover:text-primary'
+              : 'text-on-surface-variant/50 cursor-not-allowed'
           }`}
         >
           <span className="material-symbols-outlined text-xl">mic_off</span>
@@ -46,7 +50,13 @@ export default function HUDPanel({ listening, onEndSession }: Props) {
         >
           END SESSION
         </button>
-        <button className="w-10 h-10 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-white/5 hover:text-primary transition-all">
+        <button
+          type="button"
+          disabled
+          aria-label="Voice settings unavailable"
+          title="Voice settings are not available during this session"
+          className="w-10 h-10 rounded-xl flex items-center justify-center text-on-surface-variant/50 cursor-not-allowed transition-all"
+        >
           <span className="material-symbols-outlined text-xl">settings_voice</span>
         </button>
       </div>

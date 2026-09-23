@@ -12,31 +12,50 @@ explicit user approval (`OK`, `SIM`, `YES`, or equivalent). Do not run automated
 tests automatically; list test commands and manual validation steps for the
 user, then wait for validation.
 
-This is an early-stage FastAPI project. Most structure is placeholders.
+Full-stack voice mock-interview coach. Backend and frontend run from the root
+repo (no split copies). See `memory_bank/backend.md`, `memory_bank/frontend.md`,
+and `memory_bank/activeContext.md` for current state.
 
 ## Commands
 
 ```bash
-# run API (from backend/)
-uvicorn app.main:app --reload
+# run API (from backend/) — MUST use port 17400 (without --reload to avoid WS drops)
+venv_backend/bin/python3 -m uvicorn app.main:app --port 17400
 
-# run tests (from backend/)
-python -m pytest
+# run frontend (from frontend/)
+npm run dev
+
+# run tests (from backend/; pytest configured in pyproject.toml)
+venv_backend/bin/python3 -m pytest
 
 # install deps
-pip install -r requirements.txt
+venv_backend/bin/pip install -r requirements.txt
+pip install --user --break-system-packages kokoro-onnx
+
+# lint (from backend/)
+ruff check .
+ruff format .
 ```
 
 ## Architecture facts
 
-- **Router not mounted**: `app/api/writing.py` defines the router but `main.py` never calls `app.include_router()`. Mount it before the endpoint works.
-- **LLM default**: Ollama at `http://localhost:11434/api/generate`, model `llama3`. Override via `.env` with `LLM_API_URL`, `LLM_MODEL`, `LLM_API_KEY`.
-- **`.env` is gitignored** and auto-loaded by `pydantic-settings` in `config.py`.
-- **Prompt templates** exist in `prompts/writing_coach/` but are NOT loaded by code — `writing_coach.py` builds prompts inline. Wire them up when prompt logic is needed.
-- **No linter/formatter** configured. Add ruff if code is added.
-- **No pytest config** (`pyproject.toml`, `pytest.ini`). Tests run from `backend/`.
-- **Frontend** is an empty directory skeleton.
-
-## Import style
-
-All `app.` packages use explicit relative imports — no `__init__.py` re-exports. Import from the direct module path.
+- **Routers mounted**: `app/main.py` mounts `interview`, `voice_interview`,
+  `writing`, `llm_config` (LLM + prompt runtime config), and `openai_voice`.
+- **LLM config**: `.env` defaults, overridable at runtime via Settings page
+  (`GET/PUT /api/llm/config`). Supports local, NVIDIA, OpenAI, custom providers.
+- **`.env` is gitignored**; `.env.example` documents required vars.
+- **Interview prompts** load fresh from `prompts/interview_coach/*.txt` on
+  every call; also editable via Settings page (runtime override).
+- **Writing prompts** load from `prompts/writing_coach/*.txt` with inline fallback.
+- **Voice pipeline** (`app/voice/pipecat_agent.py`; processors in
+  `app/voice/processors.py`) has advanced features: hard-cap watchdog (90s),
+  MicGateProcessor, echo guard (short-transcript overlap suppression),
+  serialized LLM calls, manual turn mode, Silero VAD
+  (`start_secs=0.5`, `stop_secs=4.0`, `min_volume=0.7`), Whisper "medium" CPU
+  via `settings=`, Kokoro TTS.
+- **Linter + pytest**: ruff and pytest configured in `backend/pyproject.toml`
+  (line-length 120).
+- **Frontend**: Vite/React 19 + TypeScript + Tailwind + Framer Motion + Three.js.
+  Pages: Dashboard, Interview (voice), Settings (LLM + Prompts), Writing.
+- **Import style**: All `app.` packages use explicit relative imports — no
+  `__init__.py` re-exports. Import from the direct module path.

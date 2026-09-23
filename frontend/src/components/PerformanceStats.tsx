@@ -61,10 +61,17 @@ export default function PerformanceStats({
             className="space-y-1"
           >
             <div className="flex justify-between text-[11px] font-bold text-on-surface-variant">
-              <span>{bar.label}</span>
+              <span id={`progress-label-${i}`}>{bar.label}</span>
               <span className={bar.textColor}>{bar.value}%</span>
             </div>
-            <div className="h-1.5 w-full bg-surface-container-highest rounded-full overflow-hidden">
+            <div
+              className="h-1.5 w-full bg-surface-container-highest rounded-full overflow-hidden"
+              role="progressbar"
+              aria-valuenow={bar.value}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-labelledby={`progress-label-${i}`}
+            >
               <motion.div
                 initial={{ width: 0 }}
                 animate={{ width: `${bar.value}%` }}

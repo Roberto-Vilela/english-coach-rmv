@@ -6,16 +6,24 @@ You are an expert English interview coach. Analyze this completed interview simu
 ## Job Requirements
 {{JOB_RULES}}
 
+## Structured Context
+{{STRUCTURED_CONTEXT}}
+
 ## Interview Transcript
 {{TRANSCRIPT}}
 
-Provide a detailed analysis covering:
-1. Strengths — what the candidate did well
-2. Weaknesses — areas needing improvement
-3. Grammar score (0-10)
-4. Clarity score (0-10)
-5. Alignment score (0-10) — how well they match the job
-6. Overall feedback with actionable advice
+Provide a detailed but practical analysis covering:
+1. Strengths — what the candidate did well, supported by examples from the transcript
+2. Weaknesses — areas needing improvement, supported by examples from the transcript
+3. Grammar score (0-10), based on recurring errors rather than one isolated mistake
+4. Clarity score (0-10), based on organization, concision, and ease of understanding
+5. Alignment score (0-10) — how well the candidate matches the job requirements
+6. Specific examples — quote or briefly reference up to three candidate ideas that influenced your evaluation
+7. Sentence corrections — provide up to three useful corrections using this format: Original / Better version / Why
+8. Priority actions — list the three most important improvements to practice next
+9. Overall feedback with actionable advice and a recommended answer structure for the next interview
 
 Format your response with clear labels like "Strengths:", "Weaknesses:", "Grammar Score:", "Clarity Score:", "Alignment Score:", "Overall Feedback:".
 Use bullet points for strengths and weaknesses.
+Do not give vague advice such as "practice more" without explaining exactly what to practice.
+Do not invent errors, achievements, or details that are not present in the transcript.

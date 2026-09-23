@@ -7,12 +7,15 @@ improvements, non-implemented options, and product or technical follow-ups.
 
 ## Current Backlog References
 
-- Mount the writing API router in `backend/app/main.py`.
-- Integrate the LLM client into the writing coach service.
-- Define or refine Pydantic request/response models.
-- Implement the core coaching logic in `writing_coach.py`.
-- Load prompt templates from `prompts/writing_coach/`.
-- Add linter/formatter configuration when code volume increases.
+- Improve interview feedback quality during automatic conversations and in the
+  final report. Detailed approved planning reference:
+  `interview_feedback_quality_plan.md`.
+- Improve writing coach `_parse_response()` for real LLM output parsing.
+- Add end-to-end tests for voice pipeline and Settings endpoints.
+- Persist runtime config to disk so it survives restarts.
+- Add `.env.example` to repo documenting `LLM_API_URL`, `LLM_MODEL`,
+  `LLM_API_KEY`, `PUBLIC_WS_BASE_URL`.
+- Add writing analysis templates to the Settings page Prompts editor.
 
 ## Entry Template
 

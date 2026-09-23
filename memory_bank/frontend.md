@@ -25,6 +25,91 @@ Consulte-o obrigatoriamente antes de criar qualquer componente frontend.
 - **Cantos:** 12px principal, 24px para modais/cards grandes
 - **Grid:** 12 colunas desktop, max-width 1200px, ritmo vertical de 8px
 
+### 2026-07-12 - Interview setup redesign: practice presets, real profile default, layout fixes, real LLM status
+
+- **Request**: default the interview setup form to the user's real LinkedIn
+  profile instead of a placeholder Python-developer example; add a "Practice
+  Mode" picker for common interview questions (card grid with icon +
+  description, 3 columns); fix layout (form/practice panel pushed too far
+  right, sidebar double-margin); show the header on the setup screen too;
+  make the "AI Systems Live" badge reflect real local-LLM health instead of
+  being decorative.
+- **Implemented**:
+  - `InterviewSetup.tsx`: default `data` state now pre-fills the user's real
+    profile (AI Workflow Automation Specialist / All For Visa Flow). Added
+    `PRACTICE_PRESETS: PracticePreset[]` (icon, title, description, question)
+    — 10 common 2026 interview questions — plus a `FULL_INTERVIEW_PRESET`.
+    Rendered as a `grid grid-cols-2 sm:grid-cols-3` card grid (icon chip,
+    title, 2-line-clamped description, selected state with
+    `check_circle` + highlighted border) in a left column
+    (`grid-cols-[1.3fr_1fr]` on `lg:`), form on the right. Selecting a
+    preset sets `SetupData.practiceQuestion`, sent to the backend's
+    `/api/interview/start` as `practice_question` (see `backend.md`).
+  - `Interview.tsx`: removed a duplicated `ml-20 md:ml-64` (see `bugs.md`)
+    on the setup-screen wrapper; widened the setup container to
+    `max-w-[1600px]` and dropped `justify-center` so content starts right
+    after the sidebar instead of floating in a centered, gap-heavy block;
+    added `<TopBar />` to the setup screen (it previously had no header at
+    all — only the in-progress interview screen had its own custom
+    "PIPECAT LIVE" header).
+  - `TopBar.tsx`: polls `GET /api/health/llm` every 15s
+    (`getLlmHealth()` in `api/client.ts`) and colors the status dot/label
+    green ("AI Systems Live") when the local LLM responds, red ("AI System
+    Offline") when it doesn't, gray while the first check is pending —
+    replacing the previous always-pulsing-orange decorative dot.
+  - `useVoiceWebSocket.ts` / `Interview.tsx`: added `answerDeadline` (epoch
+    ms) to the hook, set on `onBotStoppedSpeaking` to
+    `Date.now() + 90_000` (mirrors backend `ANSWER_HARD_LIMIT_SECS`) and
+    cleared on `onBotStartedSpeaking`/disconnect/error. `Interview.tsx`
+    ticks a `secondsLeft` countdown every 250ms and renders a pill next to
+    the status label (neutral → yellow at ≤30s → red at ≤15s).
+- **Files changed**: `frontend/src/components/InterviewSetup.tsx`,
+  `frontend/src/pages/Interview.tsx`, `frontend/src/components/TopBar.tsx`,
+  `frontend/src/hooks/useVoiceWebSocket.ts`, `frontend/src/hooks/useInterview.ts`,
+  `frontend/src/api/client.ts`.
+- **Validation performed by human**: layout and practice-mode grid confirmed
+  via screenshot; sidebar-gap fix confirmed after the fix; countdown and LLM
+  health badge not yet explicitly re-confirmed by the user after the latest
+  edits.
+- **Result**: implemented; layout fixes validated, countdown/health badge
+  pending explicit confirmation.
+- **Related files**: `memory_bank/backend.md` (practice_question API),
+  `memory_bank/bugs.md` (sidebar double-margin bug).
+
+**Operational note**: the frontend dev server runs from the **root repo**
+(`/mnt/projetos/English Coah - RMV/frontend`, port 5174). Backend also runs
+from the root repo — no split-copy divergence.
+
+### 2026-07-15 — Settings page + bug fixes
+
+- **Request**: add a Settings page to configure LLM provider (URL, API key,
+  model browser) and edit coaching prompts via UI; fix VAD stuck-listening bug
+  (timer ran to 0, UI stayed in "listening"); fix UI flipping back to setup
+  on voice error; ensure audio stops on error.
+- **Implemented**:
+  - `Settings.tsx` (new, 389 lines) — tabs: LLM Provider (provider selection,
+    URL, API key, "List Models" button, model picker, Save/Reset) and Prompts
+    (system prompt, interview template, analysis template textareas)
+  - `App.tsx` — added settings to `type Page`, lazy-loaded `Settings` route
+  - `Sidebar.tsx` — added Settings nav item with `settings` icon
+  - `TopBar.tsx` — settings button now calls `onNavigate?.('settings')`
+  - `api/client.ts` — added `getLlmConfig`, `updateLlmConfig`, `resetLlmConfig`,
+    `listModels`, `getPromptConfig`, `updatePromptConfig`, `resetPromptConfig`
+  - `useVoiceWebSocket.ts` — added `clearStuckTimeout`, `listeningSinceRef`;
+    `onBotStoppedSpeaking` sets a 92s fallback timeout that auto-transitions
+    to `'processing'` if `onUserStoppedSpeaking` never fires; `cleanupAudio()`
+    added to `onError` callback; clearStuckTimeout added to all cleanup paths
+  - `Interview.tsx` — condition at line 59 simplified: once `interview.status`
+    is `'in_progress'`, the setup is never shown again regardless of voice
+    errors; when countdown reaches 0, displays `"TIME'S UP — WAITING FOR COACH..."`
+    in red
+- **Files changed**: `frontend/src/pages/Settings.tsx`, `frontend/src/App.tsx`,
+  `frontend/src/components/Sidebar.tsx`, `frontend/src/components/TopBar.tsx`,
+  `frontend/src/api/client.ts`, `frontend/src/hooks/useVoiceWebSocket.ts`,
+  `frontend/src/pages/Interview.tsx`.
+- **Validation**: TypeScript compiles clean (`npx tsc --noEmit` passes).
+- **Result**: implemented. All pending items resolved.
+
 ## Entry Template
 
 ### 2026-07-11 - Dashboard React + Tailwind + Framer Motion + API integration
@@ -65,3 +150,31 @@ Consulte-o obrigatoriamente antes de criar qualquer componente frontend.
   - `docs/DESIGN.md` — design tokens
   - `memory_bank/backend.md`
   - `memory_bank/systemPatterns.md`
+
+### 2026-07-30 - Writing Coach page
+
+- **Request**: Create the Writing page frontend with editor, template selector, and categorized correction results.
+- **Implemented**:
+  - `frontend/src/pages/Writing.tsx`: new page with textarea editor, template card selector (5 presets), "Analyze" button with loading state, results panel showing corrected/improved text side-by-side, corrections list with type badges (Grammar/Vocabulary/Register/Structure) and severity (Low/Medium/High), overall score with color coding.
+  - `frontend/src/api/client.ts`: added `CorrectionDetail`, `WritingAnalysis`, `WritingTemplate`, `WritingRequest` types + `analyzeWriting()` and `getWritingTemplates()` functions.
+  - `frontend/src/App.tsx`: added lazy import for Writing page + `case 'writing'` in `renderPage()`.
+  - `frontend/src/components/Sidebar.tsx`: added `'writing'` to allowed navigation pages.
+- **Files changed**:
+  - `frontend/src/pages/Writing.tsx` (new)
+  - `frontend/src/api/client.ts`
+  - `frontend/src/App.tsx`
+  - `frontend/src/components/Sidebar.tsx`
+- **Validation performed by human**: `npx tsc --noEmit` passes with zero errors.
+- **Result**: implemented, compiles clean.
+
+### 2026-09-22 - Frontend build fixes (types only, no behavior change)
+
+- **Request**: `npm run build` failed with 3 pre-existing TS errors (tree, unrelated to the coach overhaul).
+- **Implemented**:
+  - `frontend/src/vite-env.d.ts` (new): `/// <reference types="vite/client" />` for `import.meta.env`.
+  - `frontend/src/api/client.ts`: `persona_id?: string` added to `InterviewPrepareResponse` (matches backend payload).
+  - `frontend/src/pages/Settings.tsx`: removed unused `updated` variable (tree enabled `noUnusedLocals`).
+  - `frontend/src/components/InterviewSetup.tsx`: `onPrepare` prop now uses shared `InterviewPrepareResponse` instead of a diverging inline duplicate (second failure; transfer doc `memory_bank/frontend_build_persona_id.md`).
+- **Files changed**: `frontend/src/vite-env.d.ts` (new), `frontend/src/api/client.ts`, `frontend/src/pages/Settings.tsx`, `frontend/src/components/InterviewSetup.tsx`.
+- **Validation performed by human**: `npm run build` → green (`tsc -b && vite build`, 571 modules, built in 1.60s) on 2026-09-22.
+- **Result**: validated. Related: `useInterview.ts` stable `eco_user_id` (see `backend.md` 2026-09-22 entry).

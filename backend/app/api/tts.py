@@ -1,6 +1,6 @@
+import edge_tts
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
-import edge_tts
 
 router = APIRouter(prefix="/api", tags=["tts"])
 
@@ -17,7 +17,7 @@ async def text_to_speech(text: str = Query(..., min_length=1, max_length=2000)):
 
     try:
         communicate = edge_tts.Communicate(text, voice=VOICE, rate="-10%", pitch="+0Hz")
-        
+
         async def generate():
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
@@ -32,4 +32,4 @@ async def text_to_speech(text: str = Query(..., min_length=1, max_length=2000)):
             },
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"TTS failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"TTS failed: {e!s}")

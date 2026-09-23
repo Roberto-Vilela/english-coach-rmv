@@ -5,10 +5,10 @@ import PerformanceStats from '../components/PerformanceStats'
 import LearningModules from '../components/LearningModules'
 import RecentSessions from '../components/RecentSessions'
 import VoiceAnalyzer from '../components/VoiceAnalyzer'
-import { fetchDashboardStats, startInterview } from '../api/client'
+import { fetchDashboardStats } from '../api/client'
 
 interface Props {
-  onNavigate: (page: 'dashboard' | 'interview' | 'writing' | 'resumes' | 'activities') => void
+  onNavigate: (page: 'dashboard' | 'interview' | 'writing' | 'settings' | 'logs') => void
 }
 
 export default function Dashboard({ onNavigate }: Props) {
@@ -38,11 +38,7 @@ export default function Dashboard({ onNavigate }: Props) {
   }, [])
 
   const handleStartChallenge = () => {
-    // Tenta iniciar sessão via API (silenciosamente), depois navega pra Interview
-    startInterview({
-      user_profile: 'Software dev 3yr Python FastAPI AWS',
-      job_rules: 'Senior Python Developer - FastAPI, PostgreSQL, cloud',
-    }).catch(() => {})
+    // A sessão será criada somente após o usuário concluir o formulário da entrevista.
     onNavigate('interview')
   }
 
@@ -74,7 +70,7 @@ export default function Dashboard({ onNavigate }: Props) {
       {/* Bottom Section */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
         <RecentSessions sessions={stats.sessions} />
-        <VoiceAnalyzer />
+        <VoiceAnalyzer onStartPractice={() => onNavigate('interview')} />
       </section>
     </motion.div>
   )

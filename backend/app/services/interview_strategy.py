@@ -2,7 +2,6 @@ import re
 
 from app.models.interview import InterviewSessionState
 
-
 PHASE_SEQUENCE = [
     "introduction",
     "experience",
@@ -13,8 +12,28 @@ PHASE_SEQUENCE = [
 
 
 def infer_target_role(job_rules: str) -> str | None:
-    first_line = next((line.strip() for line in job_rules.splitlines() if line.strip()), "")
-    return first_line or None
+    text = job_rules.strip()
+    if not text:
+        return None
+
+    # Prepared job text can be a pasted outreach email or a full listing. Do
+    # not expose that source text in the spoken opening/question; prefer an
+    # explicit title and otherwise use a short first line only.
+    explicit = re.search(
+        r"(?:job\s*title|role|position)\s*[:\-]\s*([^\n|]{2,100})",
+        text,
+        re.IGNORECASE,
+    )
+    if explicit:
+        return re.sub(r"\s+", " ", explicit.group(1)).strip(" .,-")[:100]
+
+    first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    first_line = re.sub(r"^subject\s*:\s*", "", first_line, flags=re.IGNORECASE)
+    if len(first_line) <= 100:
+        return first_line
+
+    # Avoid using a long email/listing sentence as the role label.
+    return "this role"
 
 
 def summarize_user_signal(user_message: str) -> list[str]:
@@ -40,13 +59,25 @@ def summarize_user_signal(user_message: str) -> list[str]:
 
 
 def choose_next_phase(session: InterviewSessionState) -> str:
-    if session.turn_count <= 1:
+    if session.practice_question is not None:
         return "introduction"
-    if session.turn_count <= 3:
+
+    answered_questions = session.completed_question_count
+    closing_start = max(session.max_questions - 1, 1)
+    if answered_questions >= closing_start:
+        return "closing"
+    if answered_questions <= 1:
+        return "introduction"
+
+    experience_end = max(2, round(session.max_questions * 0.3))
+    technical_end = max(experience_end + 1, round(session.max_questions * 0.55))
+    behavioral_end = max(technical_end + 1, session.max_questions - 1)
+
+    if answered_questions <= experience_end:
         return "experience"
-    if session.turn_count <= 5:
+    if answered_questions <= technical_end:
         return "technical"
-    if session.turn_count <= 7:
+    if answered_questions <= behavioral_end:
         return "behavioral"
     return "closing"
 
@@ -92,4 +123,14 @@ def update_session_strategy(session: InterviewSessionState, user_message: str | 
 
 
 def should_end_interview(session: InterviewSessionState) -> bool:
-    return session.turn_count >= session.max_turns or session.interview_phase == "closing"
+    # End on completed interview questions, never on raw utterances. Requests
+    # for repetition, clarification, and coached retries are not questions.
+    practice_limit_reached = (
+        session.practice_question is not None
+        and session.practice_exchange_count >= 4
+    )
+    interview_limit_reached = (
+        session.practice_question is None
+        and session.completed_question_count >= session.max_questions
+    )
+    return practice_limit_reached or interview_limit_reached

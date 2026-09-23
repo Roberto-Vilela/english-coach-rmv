@@ -1,7 +1,15 @@
 fastapi
 uvicorn
+python-multipart
 pydantic
 pydantic-settings
 httpx
+pypdf
 pytest
+ruff
+cachetools
 pipecat-ai[websocket,openai,whisper,kokoro]
+kokoro-onnx==0.5.0
+faster-whisper
+edge-tts
+websockets
