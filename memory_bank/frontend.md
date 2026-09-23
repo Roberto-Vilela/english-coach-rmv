@@ -178,3 +178,11 @@ from the root repo — no split-copy divergence.
 - **Files changed**: `frontend/src/vite-env.d.ts` (new), `frontend/src/api/client.ts`, `frontend/src/pages/Settings.tsx`, `frontend/src/components/InterviewSetup.tsx`.
 - **Validation performed by human**: `npm run build` → green (`tsc -b && vite build`, 571 modules, built in 1.60s) on 2026-09-22.
 - **Result**: validated. Related: `useInterview.ts` stable `eco_user_id` (see `backend.md` 2026-09-22 entry).
+
+### 2026-09-23 - Reconstruction after `git clean -fdx` (minimal functional pages)
+
+- **Request**: rebuild deleted untracked frontend files (never read in-session, so minimal versions).
+- **Implemented**: `data/interviewPersonas.ts` (3 persona ids matching backend), `components/ErrorBoundary.tsx`, `pages/Settings.tsx` (LLM config load/save/reset/list-models), `pages/Logs.tsx` (refresh + AI analyze), `pages/Writing.tsx` (templates + analyze + side-by-side results), `src/vite-env.d.ts`; `npm install` to restore `node_modules`.
+- **Files changed**: files above.
+- **Validation performed by human**: pending — agent-verified `npm run build` green.
+- **Result**: rebuilt, green, awaiting user validation.

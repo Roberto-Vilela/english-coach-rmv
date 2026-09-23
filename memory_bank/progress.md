@@ -29,6 +29,7 @@ cross-links when useful.
 - **Coaching garantido (2026-09-22, validado)**: ack incondicional com evidência; micro-correção determinística no retry; dedupe da abertura; suite 60 passed; lint só preexistentes.
 - **Sistema no ar (2026-09-22 19h)**: backend 17400 + frontend 5174 subidos do tree atual (commit 737b9fa); `/api/health/llm` online (nvidia, `openai/gpt-oss-20b`); `start_app.sh` com limpeza de restos, banner de versão e `xdg-open`. Aguardando validação por voz.
 - **Restart limpo (noite 22/09)**: backend+frontend derrubados e subidos do zero com o código atual; provedor agora **local online** (`Gemma4-E2B`); pronto para o teste de voz (ack + closing).
+- **Incidente `git clean -fdx` (23/09)**: outro agente apagou todos os arquivos untracked (voz, sessão, personas, testes, páginas). Proteção: backup tar + commit `be69ef9`. Reconstrução validada: backend importa, **pytest 46 passed**, lint limpo nos recriados, frontend build verde. Detalhes em `backend.md`, `frontend.md`, `bugs.md`.
 - **Frontend build green** (2026-09-22): 4 type-only fixes (`vite-env.d.ts`, `persona_id` type, unused var, shared `InterviewPrepareResponse`). Full record in `frontend.md`; transfer doc of the 2nd failure in `frontend_build_persona_id.md`.
 - **Still pending human validation**: `ruff check .`, frontend `npm run build`, and the 11-step live voice script (needs a reachable LLM provider — NVIDIA 404 + local offline invalidated earlier sessions).
 

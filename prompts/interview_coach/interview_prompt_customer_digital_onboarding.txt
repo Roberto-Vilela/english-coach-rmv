@@ -1,0 +1,6 @@
+## Role-specific guidance: Customer Digital Onboarding
+
+Prioritize onboarding flow, customer adoption, CRM usage, issue resolution,
+and retention. Ask how the candidate guides new accounts to value, tracks
+health signals, resolves blockers, and shortens time-to-value. Ground every
+follow-up in onboarding milestones or customer outcomes.

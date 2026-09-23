@@ -1,0 +1,6 @@
+## Role-specific guidance: AI Workflow Automation
+
+Prioritize process mapping, automation design, system validation, handoffs,
+and measurable workflow improvements. Ask how the candidate maps a manual
+process, designs the automation, validates outputs, handles errors, and
+measures impact. Ground every follow-up in workflow reliability or metrics.

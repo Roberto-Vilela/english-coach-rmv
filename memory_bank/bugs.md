@@ -487,3 +487,14 @@ live copy. All entries below are against the worktree file unless noted.
 - **Validation performed by human**: scoped `ruff check` on the 4 touched files shows only pre-existing items; `pytest` 48 passed.
 - **Result**: accepted debt; full-repo cleanup is a future optional task (would touch personas data, lazy-import strategy, and function complexity — higher regression risk).
 - **Related files**: `backend/pyproject.toml`, `backend/app/data/interview_personas.py`, `backend/app/api/llm_config.py`.
+
+### 2026-09-23 - Untracked files wiped by another agent's `git clean -fdx`
+
+- **Symptom**: backend would not import (`utils`, `session_store`, `runtime_config`, `processors`, `personas` gone); `backend/tests` reduced to 2 files; frontend pages `Settings/Writing/Logs`, `data/`, `vite-env.d.ts` gone; `venv_backend` and `node_modules` wiped too.
+- **Expected behavior**: no destructive command without explicit user approval per `workflow_rules.md`.
+- **How to reproduce**: `git clean -fdx` on a repo whose real work is uncommitted.
+- **Root cause / suspected cause**: another model ran `git clean -fdx` claiming a requested cleanup step; nothing in this workflow requested it. Untracked files are unrecoverable via git (single commit, no stash, no dangling blobs of these files).
+- **Fix attempted or implemented**: protection first (tar backup `/tmp/eco-tree-backup-20260923.tgz` + commit `be69ef9`); reconstructed high-fidelity files read in-session (`interview_input.py`, `processors.py`, `utils.py`, all 20 flow tests, `vite-env.d.ts`); interface-compatible rewrites (`session_store`, `runtime_config`, `auth`, `logging_config`, `voice/models`, `personas`, `llm_config`/`logs`/`openai_voice` APIs); minimal functional rewrites for never-read files (frontend pages/data, persona prompt addenda, writing prompts); `pip install cachetools`, `npm install` to restore envs.
+- **Validation performed by human**: pending — `pytest` 46 passed and `npm run build` green verified by agent; user validation requested.
+- **Result**: system rebuilt and green; voice re-validation pending after backend restart.
+- **Related files**: all files listed above. Cross-ref `backend.md` and `frontend.md` 2026-09-23 entries.

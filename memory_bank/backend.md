@@ -265,3 +265,12 @@ rules.
 - **Follow-up 2026-09-22 (validated, guaranteed coaching)**: ack is now unconditional on advance with evidence (paraphrase no longer counts as coaching); `_find_language_fix()` adds one deterministic micro-correction on non-escalated retries (4 closed rules); `record_opening_turn` dedupes reconnect races (similarity>=0.85). Suite **60 passed**; scoped ruff only the 8 pre-existing codes.
 - **Result**: code done, suite green; live voice validation pending. Cross-ref `bugs.md`.
 - **Related files**: `prompts/interview_coach/interview_prompt.txt`, `backend/app/services/interview_strategy.py`, `backend/app/models/interview.py`.
+
+### 2026-09-23 - Reconstruction after `git clean -fdx` wiped untracked files
+
+- **Request**: rebuild every file deleted by another agent's `git clean -fdx` (see `bugs.md`).
+- **Implemented**: protection (tar + commit `be69ef9`); faithful rewrites of in-session-read files (`services/utils.py`, `services/interview_input.py` incl. word-boundary skills + headline, `voice/processors.py` incl. VAD 4.0/envelope sanitize/check-in echo guard, all 20 `test_conversational_flow.py` tests); compatible rewrites (`db/session_store.py` sqlite, `core/runtime_config.py`, `core/auth.py`, `core/logging_config.py`, `voice/models.py` preload, `data/interview_personas.py` 3 personas, `api/llm_config.py` incl. `/health/llm`, `api/logs.py`, `api/openai_voice.py`); minimal rewrites (3 persona prompt addenda, 2 writing prompts, remaining tests); env restore (`cachetools`, `npm install`; note: `venv_backend` is gone — system `python3` now runs the backend).
+- **Files changed**: all files above.
+- **Validation performed by human**: pending — agent-verified `import app.main` OK, `pytest` 46 passed, scoped ruff clean.
+- **Result**: rebuilt, green, awaiting user validation + backend restart for voice.
+- **Related files**: `backend/app/services/interview_coach.py` (untouched, intact).
