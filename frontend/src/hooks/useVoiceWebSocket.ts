@@ -16,6 +16,8 @@ interface VoiceWebSocketHook {
   connect: (wsUrl: string, turnMode?: 'automatic' | 'manual') => Promise<void>
   disconnect: () => Promise<void>
   endUserTurn: () => void
+  retrySavedAnswer: () => void
+  recoveryRequired: boolean
   error: string | null
   messages: Message[]
   botReady: boolean
@@ -55,6 +57,10 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
   const [botReady, setBotReady] = useState(false)
   const [answerDeadline, setAnswerDeadline] = useState<number | null>(null)
   const [turnMode, setTurnMode] = useState<'automatic' | 'manual'>('automatic')
+
+  const [recoveryRequired, setRecoveryRequired] = useState(false)
+  const recoveryRef = useRef(false)
+  const intentionalDisconnectRef = useRef(false)
 
   const clientRef = useRef<PipecatClient | null>(null)
   const audioElementsRef = useRef<HTMLAudioElement[]>([])
@@ -119,8 +125,10 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
           clearBotReadyTimeout()
           clearStuckTimeout()
           setBotReady(false)
-          setStatus('disconnected')
-          completedRef.current = false
+          setStatus(completedRef.current ? 'completed' : 'disconnected')
+          if (!intentionalDisconnectRef.current && !completedRef.current) {
+            setError('Voice connection ended. This interview cannot be reconnected. Choose Finish to confirm closure and view your report.')
+          }
           setAnswerDeadline(null)
         },
         onError: (message: any) => {
@@ -178,6 +186,12 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
             setAnswerDeadline(null)
             return
           }
+          if (recoveryRef.current) {
+            setStatus('error')
+            setAnswerDeadline(null)
+            clientRef.current?.enableMic(false)
+            return
+          }
           setStatus('listening')
           clientRef.current?.enableMic(true)
           manualSubmitRef.current = false
@@ -199,11 +213,12 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
         },
         onUserStartedSpeaking: () => {
           console.info('[Pipecat] user started speaking')
-          setStatus('listening')
+          if (!recoveryRef.current) setStatus('listening')
         },
         onUserStoppedSpeaking: () => {
           console.info('[Pipecat] user stopped speaking')
           clearStuckTimeout()
+          if (recoveryRef.current) return
           if (turnModeRef.current === 'automatic') {
             setStatus('processing')
           } else {
@@ -230,6 +245,21 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
         },
         onServerMessage: (data: any) => {
           const messageType = data?.type || data?.data?.type || data?.data?.d?.type
+          if (messageType === 'analysis-state') {
+            const payload = data?.type ? data : (data?.data?.d || data?.data || data)
+            const recoverable = Boolean(payload.recoverable)
+            recoveryRef.current = recoverable
+            setRecoveryRequired(recoverable)
+            clearStuckTimeout()
+            setAnswerDeadline(null)
+            if (recoverable) {
+              setError(payload.message || 'Your answer is saved. Retry its analysis without repeating your answer.')
+              setStatus('error')
+              clientRef.current?.enableMic(false)
+            } else {
+              setError(null)
+            }
+          }
           if (messageType === 'interview-completed') {
             completedRef.current = true
             manualSubmitRef.current = false
@@ -254,6 +284,9 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
 
   const connect = useCallback(async (wsUrl: string, nextTurnMode: 'automatic' | 'manual' = 'automatic') => {
     setMessages([])
+    intentionalDisconnectRef.current = false
+    recoveryRef.current = false
+    setRecoveryRequired(false)
     setError(null)
     setBotReady(false)
     setTurnMode(nextTurnMode)
@@ -299,7 +332,17 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
     client.sendClientMessage('manual-turn-complete', {})
   }, [clearStuckTimeout, status, turnMode])
 
+  const retrySavedAnswer = useCallback(() => {
+    if (!recoveryRef.current || !clientRef.current || !botReady) return
+    setError(null)
+    setRecoveryRequired(false)
+    setStatus('processing')
+    clientRef.current.enableMic(false)
+    clientRef.current.sendClientMessage('retry-saved-answer', {})
+  }, [botReady])
+
   const disconnect = useCallback(async () => {
+    intentionalDisconnectRef.current = true
     const client = clientRef.current
     clearBotReadyTimeout()
     clearStuckTimeout()
@@ -327,5 +370,5 @@ export default function useVoiceWebSocket(): VoiceWebSocketHook {
     }
   }, [cleanupAudio, clearBotReadyTimeout, clearStuckTimeout])
 
-  return { status, connect, disconnect, endUserTurn, error, messages, botReady, answerDeadline, turnMode }
+  return { status, connect, disconnect, endUserTurn, retrySavedAnswer, recoveryRequired, error, messages, botReady, answerDeadline, turnMode }
 }

@@ -31,6 +31,8 @@ interface InterviewHook {
   start: (data: SetupData) => Promise<InterviewStartResponse | null>
   prepare: (data: SetupData) => Promise<InterviewPrepareResponse>
   end: () => Promise<void>
+  complete: () => void
+  reset: () => void
   loading: boolean
   setupData: SetupData | null
 }
@@ -72,12 +74,14 @@ export default function useInterview(): InterviewHook {
         structured_context: data.context,
         persona_id: data.personaId,
       })
+      // The server now owns the session context; release local File/text references.
+      setSetupData(null)
       setSessionId(res.session_id)
       setStatus('in_progress')
       return res
     } catch (err) {
       console.error('Failed to start:', err)
-      return null
+      throw err
     } finally {
       setLoading(false)
     }
@@ -95,19 +99,21 @@ export default function useInterview(): InterviewHook {
     })
   }, [])
 
-  const end = useCallback(async () => {
-    try {
-      if (sessionId) {
-        await endInterview(sessionId)
-      }
-    } catch {
-      // The local session must still return to setup if the API is unavailable.
-    } finally {
-      setSessionId(null)
-      setSetupData(null)
-      setStatus('setup')
-    }
-  }, [sessionId])
+  const complete = useCallback(() => {
+    setSetupData(null)
+    setStatus('completed')
+  }, [])
 
-  return { sessionId, status, start, prepare, end, loading, setupData }
+  const end = useCallback(async () => {
+    if (sessionId) await endInterview(sessionId)
+    complete()
+  }, [sessionId, complete])
+
+  const reset = useCallback(() => {
+    setSessionId(null)
+    setSetupData(null)
+    setStatus('setup')
+  }, [])
+
+  return { sessionId, status, start, prepare, end, complete, reset, loading, setupData }
 }

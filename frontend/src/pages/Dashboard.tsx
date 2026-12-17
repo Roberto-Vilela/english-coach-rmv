@@ -1,77 +1,24 @@
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
 import WelcomeCard from '../components/WelcomeCard'
-import PerformanceStats from '../components/PerformanceStats'
 import LearningModules from '../components/LearningModules'
-import RecentSessions from '../components/RecentSessions'
 import VoiceAnalyzer from '../components/VoiceAnalyzer'
-import { fetchDashboardStats } from '../api/client'
 
 interface Props {
   onNavigate: (page: 'dashboard' | 'interview' | 'writing' | 'settings' | 'logs') => void
 }
 
 export default function Dashboard({ onNavigate }: Props) {
-  const [stats, setStats] = useState({
-    ranking: 92,
-    speakingAccuracy: 88,
-    writingPrecision: 94,
-    sessions: [] as {
-      title: string
-      type: string
-      time: string
-      score: number
-      xp: number
-      color: 'primary' | 'tertiary' | 'secondary'
-    }[],
-  })
-
-  useEffect(() => {
-    fetchDashboardStats().then((data) => {
-      setStats({
-        ranking: data.current_ranking,
-        speakingAccuracy: data.speaking_accuracy,
-        writingPrecision: data.writing_precision,
-        sessions: data.recent_sessions,
-      })
-    })
-  }, [])
-
-  const handleStartChallenge = () => {
-    // A sessão será criada somente após o usuário concluir o formulário da entrevista.
-    onNavigate('interview')
-  }
-
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.3 }}
-      className="max-w-6xl mx-auto space-y-12"
-    >
-      {/* Welcome Header */}
-      <motion.section
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.1 }}
-        className="grid grid-cols-1 lg:grid-cols-3 gap-6"
-      >
-        <WelcomeCard onStartChallenge={handleStartChallenge} />
-        <PerformanceStats
-          ranking={stats.ranking}
-          speakingAccuracy={stats.speakingAccuracy}
-          writingPrecision={stats.writingPrecision}
-        />
-      </motion.section>
-
-      {/* Learning Modules */}
+    <div className="max-w-6xl mx-auto space-y-8">
+      <WelcomeCard onStartChallenge={() => onNavigate('interview')} />
+      <div className="rounded-2xl border border-outline-variant p-6">
+        <h3 className="font-semibold">Your practice, your progress</h3>
+        <p className="text-sm text-on-surface-variant mt-2">
+          No aggregate assessment is available yet. Complete an interview to receive feedback grounded in your answers.
+          Speaking fluency and CEFR level are not measured live.
+        </p>
+      </div>
       <LearningModules />
-
-      {/* Bottom Section */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <RecentSessions sessions={stats.sessions} />
-        <VoiceAnalyzer onStartPractice={() => onNavigate('interview')} />
-      </section>
-    </motion.div>
+      <VoiceAnalyzer onStartPractice={() => onNavigate('interview')} />
+    </div>
   )
 }

@@ -10,6 +10,35 @@ if (adminToken) {
   api.defaults.headers.common['X-Admin-Token'] = adminToken
 }
 
+// A 256-bit profile capability; the older anonymous user id is not an access credential.
+function learnerHeaders(): Record<string, string> {
+  let key = localStorage.getItem('eco_memory_key')
+  if (!key || !/^[a-f0-9]{64}$/.test(key)) {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    localStorage.setItem('eco_memory_key', key)
+  }
+  return { 'X-Learner-Key': key }
+}
+
+export interface MemoryEntry {
+  text: string
+  kind: 'fact' | 'term' | 'preference'
+  source: 'resume' | 'user'
+}
+export interface CandidateMemory { entries: MemoryEntry[] }
+export async function getCandidateMemory(): Promise<CandidateMemory> {
+  return (await api.get('/interview/memory/profile', { headers: learnerHeaders() })).data
+}
+export async function draftCandidateMemory(resumeText: string): Promise<CandidateMemory> {
+  return (await api.post('/interview/memory/draft', { resume_text: resumeText }, { headers: learnerHeaders() })).data
+}
+export async function saveCandidateMemory(memory: CandidateMemory): Promise<CandidateMemory> {
+  return (await api.put('/interview/memory/profile', memory, { headers: learnerHeaders() })).data
+}
+export async function deleteCandidateMemory(): Promise<void> {
+  await api.delete('/interview/memory/profile', { headers: learnerHeaders() })
+}
+
 export interface InterviewStartRequest {
   user_profile: string
   job_rules: string
@@ -157,8 +186,17 @@ export async function prepareInterviewInput(data: InterviewPrepareRequest): Prom
 export async function startInterview(
   data: InterviewStartRequest
 ): Promise<InterviewStartResponse> {
-  const res = await api.post('/interview/start', data)
-  return res.data
+  try {
+    let headers: Record<string, string> = {}
+    try { headers = learnerHeaders() } catch { /* Session-only use remains available without browser storage. */ }
+    const res = await api.post('/interview/start', data, { headers })
+    return res.data
+  } catch (error) {
+    if (axios.isAxiosError(error) && typeof error.response?.data?.detail === 'string') {
+      throw new Error(error.response.data.detail)
+    }
+    throw error
+  }
 }
 
 export async function respondInterview(
@@ -209,49 +247,13 @@ export async function getLlmHealth(): Promise<LlmHealth> {
 
 // ─── Dashboard ──────────────────────────────────────────────────────────────
 
-export async function fetchDashboardStats(): Promise<DashboardStats> {
-  // Aggregate latest sessions for the dashboard
-  // MVP: return default stats; real aggregation later
-  return {
-    total_sessions: 12,
-    speaking_accuracy: 88,
-    writing_precision: 94,
-    current_ranking: 92,
-    recent_sessions: [
-      {
-        title: 'Tech Lead Mock Interview',
-        type: 'mic_external_on',
-        time: 'Completed 2h ago',
-        score: 92,
-        xp: 12,
-        color: 'primary',
-      },
-      {
-        title: 'Project Proposal Review',
-        type: 'description',
-        time: 'Completed 5h ago',
-        score: 88,
-        xp: 8,
-        color: 'tertiary',
-      },
-      {
-        title: 'Vocabulary: Financial Terms',
-        type: 'psychology',
-        time: 'Yesterday',
-        score: 100,
-        xp: 15,
-        color: 'secondary',
-      },
-    ],
-  }
-}
-
 // ─── LLM Config API ────────────────────────────────────────────────────────
 
 export interface LLMConfig {
   provider: string
   api_url: string
   api_key: string
+  has_api_key?: boolean
   model: string
 }
 
@@ -266,8 +268,15 @@ export async function getLlmConfig(): Promise<LLMConfig> {
 }
 
 export async function updateLlmConfig(data: Partial<LLMConfig>): Promise<LLMConfig> {
-  const res = await api.put('/llm/config', data)
-  return res.data
+  try {
+    const res = await api.put('/llm/config', data)
+    return res.data
+  } catch (error) {
+    if (axios.isAxiosError(error) && typeof error.response?.data?.detail === 'string') {
+      throw new Error(error.response.data.detail)
+    }
+    throw error
+  }
 }
 
 export async function resetLlmConfig(): Promise<LLMConfig> {
@@ -275,9 +284,16 @@ export async function resetLlmConfig(): Promise<LLMConfig> {
   return res.data
 }
 
-export async function listModels(apiUrl: string, apiKey?: string): Promise<ModelInfo[]> {
-  const res = await api.post('/llm/models', { api_url: apiUrl, api_key: apiKey || null })
-  return res.data.models
+export async function listModels(apiUrl: string, apiKey?: string, provider?: string): Promise<ModelInfo[]> {
+  try {
+    const res = await api.post('/llm/models', { provider, api_url: apiUrl, api_key: apiKey || null })
+    return res.data.models
+  } catch (error) {
+    if (axios.isAxiosError(error) && typeof error.response?.data?.detail === 'string') {
+      throw new Error(error.response.data.detail)
+    }
+    throw error
+  }
 }
 
 // ─── Writing API ─────────────────────────────────────────────────────────────
@@ -345,3 +361,32 @@ export async function analyzeLogs(lines = 300): Promise<LogAnalysisResponse> {
 }
 
 export default api
+
+export interface ModelReadiness extends LlmHealth {
+  ready: boolean
+  hint?: string
+  latency_seconds?: number
+}
+
+export async function checkModelReadiness(): Promise<ModelReadiness> {
+  const res = await api.post('/llm/readiness')
+  return res.data
+}
+
+export interface ChatGPTConnection {
+  connected: boolean
+  email: string
+  plan_enabled: boolean
+}
+
+export async function getChatGPTConnection(): Promise<ChatGPTConnection> {
+  return (await api.get('/llm/chatgpt/status')).data
+}
+
+export async function connectChatGPT(): Promise<string> {
+  return (await api.post('/llm/chatgpt/connect')).data.url
+}
+
+export async function disconnectChatGPT(): Promise<void> {
+  await api.delete('/llm/chatgpt/connection')
+}

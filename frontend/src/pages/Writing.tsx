@@ -28,7 +28,7 @@ export default function Writing() {
     try {
       setResult(await analyzeWriting({ text, prompt_type: promptType }))
     } catch {
-      setMessage('Analysis needs the backend and an available model.')
+      setMessage('The analysis could not be completed. Your text is preserved. Check the model in Settings and try again.')
     } finally {
       setLoading(false)
     }

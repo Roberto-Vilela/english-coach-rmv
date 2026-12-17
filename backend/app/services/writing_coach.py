@@ -1,9 +1,9 @@
 import os
 import re
 
-from app.models.session import WritingSession, WritingTemplate
-from app.services.llm_client import call_llm_sync as call_llm
-from app.services.utils import parse_json_from_llm
+from ..models.session import WritingSession, WritingTemplate
+from .llm_client import call_llm_sync as call_llm
+from .utils import parse_json_from_llm
 
 PROJECT_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 PROMPT_DIR = os.path.join(PROJECT_ROOT, "prompts", "writing_coach")
@@ -162,24 +162,20 @@ def analyze_text(session: WritingSession) -> dict:
     for attempt in range(2):
         llm_response = call_llm(prompt, max_tokens=1200)
         parsed = parse_json_from_llm(llm_response)
-        if parsed is not None:
-            return _normalize_analysis(parsed)
+        if isinstance(parsed, dict):
+            required_text = ("corrected_text", "improved_text", "summary")
+            score = parsed.get("overall_score")
+            if (
+                all(isinstance(parsed.get(key), str) and parsed[key].strip() for key in required_text)
+                and type(score) is int and 0 <= score <= 100
+                and isinstance(parsed.get("corrections"), list)
+            ):
+                return _normalize_analysis(parsed)
         if attempt == 0:
-            fallback = _normalize_analysis(_fallback_parse(llm_response))
-            if fallback["corrections"] or fallback["summary"] != "Review completed." or fallback["overall_score"] != 50:
-                return fallback
             prompt = _REPAIR_PROMPT + prompt
         else:
             break
-    return _normalize_analysis(
-        {
-            "corrected_text": "",
-            "improved_text": "",
-            "corrections": [],
-            "overall_score": 0,
-            "summary": "Nao foi possivel gerar a analise completa. Tente novamente.",
-        }
-    )
+    raise ValueError("The model did not return a usable writing analysis. Please try again.")
 
 
 def list_templates() -> list[WritingTemplate]:

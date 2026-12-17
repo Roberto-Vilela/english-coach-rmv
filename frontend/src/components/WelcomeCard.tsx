@@ -34,7 +34,7 @@ export default function WelcomeCard({ onStartChallenge }: WelcomeCardProps) {
           transition={{ delay: 0.3 }}
           className="font-headline-lg text-headline-lg text-on-surface"
         >
-          Ready for your next breakthrough, Alex?
+          Ready to practice your next interview?
         </motion.h2>
         <motion.p
           initial={{ opacity: 0 }}
@@ -42,13 +42,8 @@ export default function WelcomeCard({ onStartChallenge }: WelcomeCardProps) {
           transition={{ delay: 0.4 }}
           className="font-body-md text-on-surface-variant leading-relaxed"
         >
-          "You've shown significant improvement in{' '}
-          <span className="text-primary font-bold">Linguistic Precision</span>{' '}
-          over the last 48 hours. Today's suggested target:{' '}
-          <span className="text-tertiary font-bold">
-            Nuance and Tonal Shift
-          </span>{' '}
-          during formal technical interviews."
+          Practice with your own experience and target role. Get focused feedback,
+          ask for help when you need it, and finish with a report based on what you said.
         </motion.p>
 
         <motion.div
@@ -64,7 +59,7 @@ export default function WelcomeCard({ onStartChallenge }: WelcomeCardProps) {
             className="bg-primary-container hover:bg-primary text-on-primary-container px-6 py-3 rounded-lg font-bold transition-all duration-300 orange-glow flex items-center gap-2"
           >
             <span className="material-symbols-outlined">bolt</span>
-            Start Daily Challenge
+            Start interview practice
           </motion.button>
         </motion.div>
       </div>

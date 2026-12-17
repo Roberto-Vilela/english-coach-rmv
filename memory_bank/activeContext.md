@@ -1,11 +1,12 @@
 # Active Context: Current Work Focus
 
-## 1. Current Focus (updated 2026-07-19)
-Project is fully operational. Both backend (port 17400) and frontend (port
-5174) run from the **root repo** — no split-copy divergence. The root
-`backend/app/voice/pipecat_agent.py` is the advanced version (hard-cap
-watchdog, MicGateProcessor, serialized LLM calls, manual turn mode, logging
-fixes, Whisper "medium" CPU, Silero VAD with `stop_secs=2.5`).
+## 1. Current Focus (updated 2026-10-15)
+Project is fully operational. Both backend (port 17400, no `--reload` with
+voice) and frontend (port 5174) run from the **root repo** — no split-copy
+divergence. The root `backend/app/voice/pipecat_agent.py` is the advanced
+version (hard-cap watchdog, MicGateProcessor, serialized LLM calls, manual
+turn mode, logging fixes, Whisper `small` CPU per `backend/.env.example`,
+Silero VAD with `stop_secs=4.0`).
 
 The interview prompt was rewritten to fix two critical issues found in live
 testing:
@@ -54,9 +55,14 @@ testing:
 ## 3. Active Decisions & Considerations
 - **LLM Strategy**: Runtime config via Settings page overrides `.env`.
   Supports local, NVIDIA, OpenAI, and custom OpenAI-compatible providers.
-- **Voice Pipeline**: Pipecat 1.5.0, fully local. Whisper "medium" CPU int8,
-  Silero VAD `stop_secs=2.5`, Kokoro TTS voice "af_heart". Hard-cap watchdog
+- **Voice Pipeline**: Pipecat 1.5.0, fully local. Whisper `small` CPU int8
+  (canonical value in `backend/.env.example`; older Memory Bank notes said
+  "medium" — kept `small` for lower CPU latency), Silero VAD
+  `stop_secs=4.0`, Kokoro TTS voice "af_heart". Hard-cap watchdog
   at 90s forces a turn using partial transcript. Manual turn mode available.
-- **Prompt Management**: All prompts load fresh from files on every call.
-  Also editable via Settings page (runtime overrides).
+- **Prompt Management**: All prompts load fresh from files on every call
+  (`prompts/interview_coach/*.txt`, `prompts/writing_coach/*.txt`). Editing is
+  file-based only — there is **no prompt editor in the UI** (decision
+  2026-09-30). The legacy runtime prompt override is never read by the pipeline
+  and must not be re-exposed. See `frontend.md`.
 - **Code Style**: Ruff linter configured. Explicit relative imports for `app.`

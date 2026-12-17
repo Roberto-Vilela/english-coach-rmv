@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import type { InterviewContext, InterviewPrepareResponse } from '../api/client'
+import CandidateMemoryPanel from './CandidateMemoryPanel'
 import { INTERVIEW_PERSONAS } from '../data/interviewPersonas'
 
 interface SetupData {
@@ -76,6 +77,7 @@ export default function InterviewSetup({ onStart, onPrepare, loading, micError }
             <Field label="JOB TITLE"><input value={data.jobTitle} onChange={(e) => update('jobTitle', e.target.value)} placeholder="Title extracted from the vacancy (optional)" className="input" /></Field>
             <PreparationSummary context={data.context} jobDescription={data.jobDescription} />
           </>}
+          <CandidateMemoryPanel resumeText={data.resumeText} />
           <Field label="CUSTOM QUESTIONS (OPTIONAL)"><textarea value={data.customQuestions || ''} onChange={(e) => update('customQuestions', e.target.value || undefined)} rows={3} placeholder="Add one or two questions, one per line." className="input resize-none" /></Field>
         </div>
         {warnings.length > 0 && <div className="mt-4 p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-xl text-yellow-300 text-xs">{warnings.join(' ')}</div>}

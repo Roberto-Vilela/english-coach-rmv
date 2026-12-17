@@ -68,6 +68,7 @@ class InterviewPrepareResponse(BaseModel):
 class InterviewRespondRequest(BaseModel):
     session_id: str
     user_message: str = Field(min_length=1, max_length=8000)
+    turn_id: str | None = Field(default=None, max_length=100)
 
 
 class InterviewTurn(BaseModel):
@@ -79,6 +80,16 @@ class InterviewTurn(BaseModel):
 class InterviewSessionState(BaseModel):
     session_id: str = Field(default_factory=lambda: uuid4().hex[:12])
     user_id: str | None = None
+    resume_discarded_at: datetime | None = None
+    coach_revision: str | None = None
+    completion_reason: Literal["automatic", "manual", "user_exit", "disconnected"] | None = None
+    memory_owner_hash: str | None = None
+    help_request_count: int = 0
+    pending_help_intent: str | None = None
+    pending_help_question: str = ""
+    asked_questions: list[str] = Field(default_factory=list)
+    deferred_questions: list[str] = Field(default_factory=list)
+    role_clarifications: list[str] = Field(default_factory=list)
     user_profile: str = Field(max_length=12000)
     job_rules: str = Field(max_length=12000)
     structured_context: InterviewContext | None = None
@@ -86,8 +97,15 @@ class InterviewSessionState(BaseModel):
     practice_question: str | None = None
     custom_questions: str | None = Field(default=None, max_length=4000)
     turn_mode: Literal["automatic", "manual"] = "automatic"
-    turns: list[InterviewTurn] = Field(default_factory=list, max_length=40)
+    turns: list[InterviewTurn] = Field(default_factory=list)
     status: str = "in_progress"
+    ended_by_user: bool = False
+    pending_response_text: str | None = None
+    pending_response_id: str | None = None
+    response_error: str | None = None
+    completed_response_ids: list[str] = Field(default_factory=list)
+    last_response_id: str | None = None
+    last_response_text: str = ""
     interview_phase: str = "introduction"
     current_focus: str | None = Field(default=None, max_length=500)
     target_role: str | None = None
@@ -113,6 +131,16 @@ class InterviewSessionState(BaseModel):
     awaiting_retry: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    def discard_resume(self) -> None:
+        """Remove upload-derived profile data; keep the dialogue and reviewed memory separate."""
+        self.user_profile = ""
+        if self.structured_context is not None:
+            self.structured_context.candidate = CandidateContext()
+            self.structured_context.matching_skills = []
+            self.structured_context.possible_gaps = []
+        if self.resume_discarded_at is None:
+            self.resume_discarded_at = datetime.now(UTC)
 
 
 class InterviewReport(BaseModel):

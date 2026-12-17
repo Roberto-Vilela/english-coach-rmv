@@ -11,6 +11,24 @@ client-side behavior, browser flows, frontend prompts, and frontend inputs.
 - No frontend implementation has been validated yet (não testado em navegador)
 - Design system definido em `docs/DESIGN.md` — cores, tipografia, espaçamento, elevação e componentes.
 
+## Decision Record - Prompt editor (2026-09-30)
+
+- The Settings page keeps **only the LLM provider** form (`Settings.tsx`).
+  There is **no "Prompts" tab**, and there must not be one: interview and
+  writing prompts are versioned files (`prompts/interview_coach/*.txt`,
+  `prompts/writing_coach/*.txt`) and load fresh on every call.
+- The backend still exposes `GET/PUT /api/config/prompts` (+ `/reset`), which
+  store `RuntimePromptConfig` in memory, but **nothing reads those fields**:
+  `_get_system_prompt()` returns the repo constant `SYSTEM_PROMPT_NO_TOOLS`,
+  and `_get_interview_prompt_template()` / `_get_persona_prompt_addendum()` read
+  the prompt files. The override is effectively write-only (inert). The code
+  comment records why: stale Settings text used to make live voice sessions
+  drift back to long, scripted answers.
+- Consequence: a UI prompt editor would be a no-op. Editing the `.txt` files is
+  the supported (and git-versioned) path.
+- Historical note: the 2026-07-15 entry below describes the original
+  "LLM + Prompts tabs" implementation; that tab was later dropped.
+
 ## Design System
 
 O design system completo está em [`docs/DESIGN.md`](../docs/DESIGN.md).

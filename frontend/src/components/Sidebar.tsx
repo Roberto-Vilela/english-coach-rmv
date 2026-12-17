@@ -60,7 +60,7 @@ export default function Sidebar({ currentPage, onNavigate }: Props) {
         <button
           onClick={() => {
             if (window.confirm('Stop the application?')) {
-              fetch('/api/shutdown', { method: 'POST' }).catch(() => {})
+              fetch('/api/shutdown', { method: 'POST', headers: import.meta.env.VITE_ADMIN_TOKEN ? { 'X-Admin-Token': import.meta.env.VITE_ADMIN_TOKEN } : {} }).catch(() => {})
             }
           }}
           className="flex items-center gap-4 p-3 rounded-lg font-medium transition-colors duration-200 w-full text-left text-error hover:bg-error-container hover:text-on-error-container"
@@ -79,10 +79,10 @@ export default function Sidebar({ currentPage, onNavigate }: Props) {
         </div>
         <div className="hidden md:block overflow-hidden">
           <p className="font-label-md text-on-surface font-bold truncate">
-            Alex Chen
+            Your workspace
           </p>
           <p className="font-label-sm text-on-surface-variant">
-            High Performance
+            English practice
           </p>
         </div>
       </div>

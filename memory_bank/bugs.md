@@ -498,3 +498,25 @@ live copy. All entries below are against the worktree file unless noted.
 - **Validation performed by human**: pending — `pytest` 46 passed and `npm run build` green verified by agent; user validation requested.
 - **Result**: system rebuilt and green; voice re-validation pending after backend restart.
 - **Related files**: all files listed above. Cross-ref `backend.md` and `frontend.md` 2026-09-23 entries.
+
+### 2026-10-07 - COSMIC menu showed generic icon, then identical icons for Iniciar/Parar
+
+- **Symptom**: both English Coach entries in the COSMIC app menu initially showed a generic gray icon; after pointing both `Icon=` keys to the same SVG, both entries rendered the identical play-hexagon graphic, so Iniciar and Parar were visually indistinguishable.
+- **Expected behavior**: two entries with distinct visible icons (orange play hexagon for "Iniciar", orange hexagon with red stop square for "Parar").
+- **How to reproduce**: open the COSMIC menu (Super) and search "English Coach".
+- **Root cause**: (1) `Icon=english-coach-rmv` relied on hicolor thematic lookup, but `~/.local/share/icons/hicolor/index.theme` does not exist on this machine, so the lookup was skipped and a generic icon was shown — an absolute path bypasses `index.theme`; (2) both `.desktop` files referenced the same SVG file, so the entries shared one graphic.
+- **Fix implemented**: `Icon=` switched to absolute SVG paths in both `english-coach-rmv.desktop` and `english-coach-rmv-stop.desktop`; created `english-coach-rmv-stop.svg` (same brand hexagon, red `#ff3b30` stop square instead of the play chevron); permissions normalized (644 for `.desktop`, `a+rX` for SVGs and `scalable/apps`); `update-desktop-database ~/.local/share/applications` executed; `desktop-file-validate` exit 0 (only the pre-existing `Categories` multi-main-category hint).
+- **Validation performed by human**: user confirmed in the COSMIC menu that both entries appear with distinct icons, then used them in the 2026-10-07 launcher test below.
+- **Result**: fixed.
+- **Related files**: `~/.local/share/applications/english-coach-rmv.desktop`, `~/.local/share/applications/english-coach-rmv-stop.desktop`, `~/.local/share/icons/hicolor/scalable/apps/english-coach-rmv.svg`, `~/.local/share/icons/hicolor/scalable/apps/english-coach-rmv-stop.svg` (all outside the repo).
+
+### 2026-10-07 - `start_app.sh` aborted right after "Limpando restos..." (lsof blind on port 17400)
+
+- **Symptom**: clicking the COSMIC "Iniciar" icon opened the terminal, printed `🧹 Limpando restos de execucoes anteriores...`, then the terminal closed; services never started and the browser never opened. The "Parar" icon would have reported "⏭ Backend não estava em execução" (same broken detection).
+- **Expected behavior**: launcher kills leftovers, starts Vite (5174) + Uvicorn (17400), prints the status banner, and opens `http://localhost:5174`; Parar stops both.
+- **How to reproduce**: run `start_app.sh` while an old uvicorn still holds port 17400 (orphaned by a terminal close from a previous session).
+- **Root cause**: `lsof -ti:17400` returns **empty with exit 0** in this environment while `ss -tlnp` shows the listener (pid 34880, ~6h orphan). Consequences in `start_app.sh`: `BACKEND_PIDS=$(lsof ... || ss ...)` saw rc=0 → fallback `ss` never ran → kill skipped; the follow-up `if lsof -ti:17400` read rc=0 → true → printed `❌ Porta 17400 segue ocupada` → `exit 1` under `set -e` before anything started (the pending `xdg-open` died with the terminal's SIGHUP). Orphan origin: the `trap` only covered SIGINT/SIGTERM, so closing the terminal left uvicorn running.
+- **Fix implemented**: `backend_pids()` helper based on `ss -ltnp` (awk filter on `:17400$` + `pid=` extraction) replaces every `lsof` use in `start_app.sh` (kill + verification) and `stop_app.sh`; fixed `sleep 2` + instant fail replaced by a wait loop up to 10s with `SIGKILL` fallback; `trap cleanup SIGINT SIGTERM SIGHUP` so closing the terminal tears down children (no more orphaned backend); `cleanup` hardened against empty `PID_FRONTEND`/`PID_BACKEND`.
+- **Validation performed by human**: agent ran the launcher end-to-end with the orphan in place (`Backend antigo encerrado (porta 17400)`, old pid dead, Vite + Uvicorn up, `frontend 5174 = 200`, `backend 17400/docs = 200`, Whisper/Kokoro preloaded); `stop_app.sh` reported both stopped and freed both ports; user then clicked the COSMIC icons — **Iniciar launched the app and opened the browser, Parar stopped it** (confirmed 2026-10-07).
+- **Result**: fixed.
+- **Related files**: `start_app.sh`, `stop_app.sh`. Note: `backend/venv_backend` and `backend/.env` are still absent (launcher warns and falls back to system `python3` which has uvicorn 0.49 — works).

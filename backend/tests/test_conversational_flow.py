@@ -305,8 +305,8 @@ def test_help_turn_without_question_resumes_current_question() -> None:
 
 # Grounded acknowledgment ------------------------------------------------------
 
-def test_advance_prefixes_ack_even_when_model_paraphrases() -> None:
-    """Paraphrase is not coaching: a grounded quote is always prefixed."""
+def test_advance_does_not_inject_literal_transcript_praise() -> None:
+    """STT fragments must not be inserted as automatic praise."""
     session = _session()
     session_id = _register(session)
 
@@ -316,7 +316,7 @@ def test_advance_prefixes_ack_even_when_model_paraphrases() -> None:
     with patch.object(interview_coach, "call_llm", side_effect=fake_call_llm):
         asyncio.run(respond(session_id, "I created a checklist for intake."))
 
-    assert session.turns[-1].content.startswith("Good detail on")
+    assert not session.turns[-1].content.startswith("Good detail on")
     assert "checklist" in session.turns[-1].content
 
 
@@ -364,7 +364,7 @@ def test_closing_summary_without_facts_stays_neutral() -> None:
     assert "{" not in summary
 
 
-def test_retry_with_fixable_error_includes_quick_fix() -> None:
+def test_retry_does_not_assume_ambiguous_transcription_is_grammar_error() -> None:
     session = _session()
     session_id = _register(session)
 
@@ -374,8 +374,8 @@ def test_retry_with_fixable_error_includes_quick_fix() -> None:
     with patch.object(interview_coach, "call_llm", side_effect=fake_call_llm):
         asyncio.run(respond(session_id, "My rules is front desk."))
 
-    assert session.turns[-1].content.startswith("One quick fix")
-    assert "my role is" in session.turns[-1].content
+    assert not session.turns[-1].content.startswith("One quick fix")
+    assert session.current_question_attempts == 1
 
 
 def test_quick_fix_skipped_when_spoken_already_covers_it() -> None:
@@ -400,3 +400,48 @@ def test_record_opening_turn_dedupes_reconnect_race() -> None:
     record_opening_turn(session_id, opening)
 
     assert sum(1 for turn in session.turns if turn.role == "assistant") == 1
+
+
+def test_rubric_fragments_never_reach_speech() -> None:
+    leaked = (
+        "Assess initial self-introduction and motivation. , Adequate, but needs more "
+        "direct connection to the role. , false, It sounds like you have solid experience."
+    )
+    assert interview_coach.strip_rubric_lead(leaked) == "It sounds like you have solid experience."
+    assert interview_coach._spoken_from_unstructured(leaked).startswith("It sounds like")
+    assert sanitize_for_tts(leaked) == "It sounds like you have solid experience."
+    assert (
+        interview_coach.strip_rubric_lead("answer , weak , false, It sounds like you did well.")
+        == "It sounds like you did well."
+    )
+    assert (
+        interview_coach.strip_rubric_lead("Strong answer, tell me more about the metrics.")
+        == "Strong answer, tell me more about the metrics."
+    )
+
+
+def test_example_request_serves_model_answer_without_consuming() -> None:
+    session = _session()
+    session_id = _register(session)
+    model_answer = "Let me show you one way to say that. I led intake and cut delays."
+
+    async def fake_example(*args, **kwargs):
+        return _decision_json(model_answer, False, "non_answer", "help")
+
+    with patch.object(interview_coach, "call_llm", side_effect=fake_example):
+        asyncio.run(respond(session_id, "Can you give me your example?"))
+
+    assert session.turns[-1].content == model_answer
+    assert session.completed_question_count == 0
+    assert session.current_question_attempts == 0
+
+
+def test_answer_mentioning_example_is_not_an_example_request() -> None:
+    assert interview_coach._is_example_request("Can you give me your example?") is True
+    assert interview_coach._is_example_request("Rephrase the question, please?") is False
+    assert (
+        interview_coach._is_example_request(
+            "I created a workflow and I can give you an example with metrics from 15 days?"
+        )
+        is False
+    )

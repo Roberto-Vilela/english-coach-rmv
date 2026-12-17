@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 class RuntimeLLMConfig:
     provider: str = ""
     api_url: str = ""
-    api_key: str = ""
+    api_key: str | None = None
     model: str = ""
 
 
@@ -40,13 +40,32 @@ def get_llm_config() -> tuple[str, str, str]:
 
     llm = active_config.llm
     api_url = llm.api_url.strip() or settings.llm_api_url
-    api_key = llm.api_key if llm.api_key else (settings.llm_api_key or "")
+    api_key = llm.api_key if llm.api_key is not None else (settings.llm_api_key or "")
     model = llm.model.strip() or settings.llm_model
     return api_url, api_key, model
 
 
 def update_llm_config(data: dict) -> dict:
     llm = active_config.llm
+    previous = current_llm_config()
+    provider = data.get("provider") or previous["provider"]
+    model = data.get("model") or previous["model"]
+    url = data.get("api_url") or previous["api_url"]
+    if "api_url" in data and data["api_url"] is not None and not str(data["api_url"]).strip():
+        raise ValueError("Enter an API URL before saving.")
+    if provider not in {"local", "openai", "nvidia", "custom", "gemini", "chatgpt", "opencode"}:
+        raise ValueError("Select a supported provider: local, openai, nvidia, custom, gemini, chatgpt or opencode.")
+    if "model" in data and data["model"] is not None and not str(data["model"]).strip():
+        raise ValueError("Select a model before saving.")
+    if provider in {"openai", "nvidia"} and ("/" in model and (model.startswith("/") or model.endswith(".gguf"))):
+        raise ValueError("A local GGUF file cannot be used with a cloud provider. Select a model from this provider.")
+    from ..services.provider_adapters import validate_endpoint
+
+    validate_endpoint(provider, url)
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("The API URL must start with http:// or https://.")
+    if (provider != previous["provider"] or url != previous["api_url"]) and not data.get("api_key"):
+        llm.api_key = ""
     for field_name in ("provider", "api_url", "api_key", "model"):
         if field_name in data and data[field_name] is not None:
             setattr(llm, field_name, str(data[field_name]))
@@ -72,7 +91,7 @@ def current_llm_config() -> dict:
     return {
         "provider": llm.provider or settings.llm_provider,
         "api_url": llm.api_url or settings.llm_api_url,
-        "api_key": llm.api_key if llm.api_key else (settings.llm_api_key or ""),
+        "api_key": llm.api_key if llm.api_key is not None else (settings.llm_api_key or ""),
         "model": llm.model or settings.llm_model,
     }
 
@@ -96,3 +115,8 @@ def update_prompt_templates(data: dict) -> dict:
 def reset_prompt_templates() -> dict:
     active_config.prompts = RuntimePromptConfig()
     return get_prompt_templates()
+
+
+def public_llm_config() -> dict:
+    config = current_llm_config()
+    return {**config, "api_key": "", "has_api_key": bool(config["api_key"])}

@@ -12,3 +12,4 @@ dist/
 .DS_Store
 backend/logs/
 backend/data/
+.claude/worktrees/

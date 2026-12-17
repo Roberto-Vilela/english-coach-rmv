@@ -7,16 +7,22 @@ set -e
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+PID_FRONTEND=""
+PID_BACKEND=""
+
 cleanup() {
     echo ""
     echo "🛑 Parando serviços..."
-    kill $PID_FRONTEND $PID_BACKEND 2>/dev/null
-    wait 2>/dev/null
+    [ -n "$PID_FRONTEND" ] && kill $PID_FRONTEND 2>/dev/null || true
+    [ -n "$PID_BACKEND" ] && kill $PID_BACKEND 2>/dev/null || true
+    wait 2>/dev/null || true
     echo "✅ Serviços parados."
     exit 0
 }
 
-trap cleanup SIGINT SIGTERM
+# SIGHUP incluído de propósito: ao fechar o terminal, os filhos são encerrados
+# junto (evita backend órfão que fica na porta 17400 e derruba o próximo start).
+trap cleanup SIGINT SIGTERM SIGHUP
 
 echo "====================================================="
 echo "  🚀 English Coach RMV"
@@ -26,8 +32,15 @@ echo ""
 # Derruba restos de execucoes anteriores na porta do backend e no Vite.
 # Sem isso, uma instancia velha pode continuar respondendo (codigo antigo)
 # enquanto a nova nem sobe ("port in use").
+# NOTA: usamos `ss` e não `lsof` — neste ambiente `lsof -ti:17400` retorna
+# vazio com exit 0 mesmo com o processo na porta, o que fazia o kill ser
+# pulado e a verificação seguinte abortar o script com "porta ocupada".
+backend_pids() {
+    ss -ltnp 2>/dev/null | awk '$4 ~ /:17400$/ {print}' | grep -oP '(?<=pid=)\d+' | sort -u
+}
+
 echo "🧹 Limpando restos de execucoes anteriores..."
-BACKEND_PIDS=$(lsof -ti:17400 2>/dev/null || ss -ltnp 2>/dev/null | grep -oP '(?<=pid=)\d+' | sort -u || true)
+BACKEND_PIDS=$(backend_pids || true)
 VITE_PIDS=$(ps aux | grep "node.*vite" | grep -v grep | awk '{print $2}' || true)
 if [ -n "$BACKEND_PIDS" ]; then
     # shellcheck disable=SC2086
@@ -39,8 +52,21 @@ if [ -n "$VITE_PIDS" ]; then
     kill $VITE_PIDS 2>/dev/null || true
     echo "   Frontend antigo encerrado (Vite)."
 fi
-sleep 2
-if lsof -ti:17400 >/dev/null 2>&1; then
+
+# Espera a porta liberar (até 10s); SIGKILL como último recurso.
+for _ in $(seq 1 10); do
+    if [ -z "$(backend_pids)" ]; then
+        break
+    fi
+    sleep 1
+done
+LEFTOVER_PIDS=$(backend_pids || true)
+if [ -n "$LEFTOVER_PIDS" ]; then
+    # shellcheck disable=SC2086
+    kill -9 $LEFTOVER_PIDS 2>/dev/null || true
+    sleep 1
+fi
+if [ -n "$(backend_pids)" ]; then
     echo "❌ Porta 17400 segue ocupada. Encerre o processo manualmente e tente de novo."
     exit 1
 fi

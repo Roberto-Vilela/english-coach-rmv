@@ -6,15 +6,16 @@ rules.
 
 `progress.md` should only link here with a short summary after validation.
 
-## Current State (updated 2026-07-15)
+## Current State (updated 2026-10-15)
 
-- FastAPI app in `backend/app/main.py` mounts **four** routers: `interview`,
-  `voice_interview`, `writing`, and `llm_config`.
-- Backend must run on port **17400**. The frontend's Vite dev server proxies
-  `/api` to `http://127.0.0.1:17400` (see `frontend/vite.config.ts`).
+- FastAPI app in `backend/app/main.py` mounts **six** routers: `interview`,
+  `voice_interview`, `writing`, `llm_config`, `openai_voice`, and `logs`.
+- Backend must run on port **17400** (no `--reload` with voice — it drops WS).
+  The frontend's Vite dev server proxies `/api` to `http://127.0.0.1:17400`
+  (see `frontend/vite.config.ts`).
   ```bash
   cd backend
-  python3 -m uvicorn app.main:app --reload --port 17400
+  python3 -m uvicorn app.main:app --port 17400
   ```
 - LLM config lives in `backend/.env` (gitignored, loaded by `pydantic-settings`
   in `app/core/config.py`), with **runtime overrides** via `GET/PUT /api/llm/config`.
@@ -60,10 +61,14 @@ rules.
   `active_config` with `RuntimeLLMConfig` (provider, api_url, api_key, model)
   and `RuntimePromptConfig` (system_prompt, interview_template,
   analysis_template). Fallback to `.env` when runtime fields are empty.
-- **Linter**: ruff configured in `backend/pyproject.toml` (line-length 120,
-  select E/F/W/I). Install with `pip install ruff`.
-- Tests run from `backend/` with `python -m pytest` (no pytest config yet,
-  workflow requires agent to list tests for human validation).
+  **`RuntimePromptConfig` is legacy/inert**: its three prompt fields are written
+  and echoed by `GET/PUT /api/config/prompts*` but never read — the pipeline uses
+  the repo constant `SYSTEM_PROMPT_NO_TOOLS` plus the prompt files. Do not
+  re-wire it or re-expose a UI editor (decision 2026-09-30 in `frontend.md`).
+- **Linter**: ruff configured in `backend/pyproject.toml` (line-length 120).
+  Install with `pip install ruff`.
+- Tests run from `backend/` with `python -m pytest` (`testpaths = ["tests"]`
+  in `backend/pyproject.toml`; agent lists tests for human validation).
 
 ## 2026-07-15 - Runtime config + Settings page + prompt wiring
 
@@ -83,7 +88,8 @@ rules.
   - `backend/pyproject.toml` — ruff + pytest config
   - `backend/requirements.txt` — `kokoro-onnx==0.5.0` already pinned, `ruff` added
   - Frontend: `Settings.tsx`, `App.tsx`, `Sidebar.tsx`, `TopBar.tsx`,
-    `api/client.ts` — new Settings page with LLM + Prompts tabs
+    `api/client.ts` — new Settings page with LLM + Prompts tabs (the prompts
+      tab was later dropped; see the 2026-09-30 decision in `frontend.md`)
   - `VAD_STOP_SECS` set to `2.5` in `pipecat_agent.py` (down from 4.0 in worktree)
 - **Files changed**: multiple backend and frontend files (see full list in
   domain files).
@@ -263,6 +269,7 @@ rules.
 - **Follow-up 2026-09-22 (validated, help turns)**: candidate doubts/questions (`decision.intent != "answer"`) no longer consume `current_question_attempts`, never feed `weak_answer_count`, and force `advance=false` with `coaching_stage="listening"`; if the spoken help contains no question, the backend appends `session.current_question` after sanitizing; new `Help-turn rule` in the built prompt. 2 new tests → suite **51 passed**; scoped ruff shows only the pre-existing codes (E501/PLR0911/12/15/17 on old regions; `respond()` complexity counts grew on an already-violating function — refactor deferred).
 - **Follow-up 2026-09-22 (validated, grounded ack + closing)**: on advance, if the model's spoken reply shares <2 content words with the answer, it is prefixed with `Good detail on {literal fragment}` via `_extract_answer_evidence` (metric/action required, score>=2); `_build_closing_summary()` speaks evidence-based closing (count, topics, strongest fact, top pattern, on-screen report pointer) with no extra LLM call; local fallback prompt must open reacting to a detail; report panel gained `Specific examples`. Suite **56 passed**; scoped ruff only pre-existing.
 - **Follow-up 2026-09-22 (validated, guaranteed coaching)**: ack is now unconditional on advance with evidence (paraphrase no longer counts as coaching); `_find_language_fix()` adds one deterministic micro-correction on non-escalated retries (4 closed rules); `record_opening_turn` dedupes reconnect races (similarity>=0.85). Suite **60 passed**; scoped ruff only the 8 pre-existing codes.
+- **Follow-up 2026-09-23 (validated, no-more-dead-retries + rubric strip + example)**: default model `openai/gpt-oss-20b` (120b EOL 410); 404/410 fail-fast; `strip_rubric_lead()` (+`processors` mirror) removes `Assess/Adequate/false` and `answer,weak,false` lead fragments (terminator-required so legit speech survives); `_is_example_request()` serves the escalation model answer consuming nothing. Suite **49 passed** (post-wipe baseline); scoped ruff clean of new items.
 - **Result**: code done, suite green; live voice validation pending. Cross-ref `bugs.md`.
 - **Related files**: `prompts/interview_coach/interview_prompt.txt`, `backend/app/services/interview_strategy.py`, `backend/app/models/interview.py`.
 

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import signal
 from contextlib import asynccontextmanager
@@ -13,6 +14,7 @@ from app.api.openai_voice import router as openai_voice_router
 from app.api.voice_interview import router as voice_interview_router
 from app.api.writing import router as writing_router
 from app.core.auth import require_admin
+from .core.build_info import build_status
 from app.core.logging_config import setup_logging
 from app.voice.models import preload_voice_models
 
@@ -21,6 +23,7 @@ setup_logging()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logging.getLogger(__name__).info("Coach runtime %s", build_status())
     # Warm Whisper/Kokoro model caches on a worker thread so the first
     # interview connection never blocks the event loop on a model load.
     preload_task = asyncio.create_task(preload_voice_models())
@@ -53,7 +56,7 @@ async def root():
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok"}
+    return {"status": "ok", **build_status()}
 
 
 @app.post("/api/shutdown", dependencies=[Depends(require_admin)])

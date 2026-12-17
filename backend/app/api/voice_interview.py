@@ -2,10 +2,12 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.services.interview_coach import get_session
-from app.voice.pipecat_agent import run_pipecat_interview
+from ..services.interview_coach import get_session, end_session
+from ..voice.pipecat_agent import run_pipecat_interview
 
 logger = logging.getLogger(__name__)
+
+_ACTIVE_SESSIONS: set[str] = set()
 
 router = APIRouter(prefix="/api/interview", tags=["interview-voice"])
 
@@ -25,8 +27,13 @@ async def voice_interview_ws(websocket: WebSocket):
         await websocket.close()
         return
 
-    await websocket.accept()
+    if get_session(session_id).status == "completed" or session_id in _ACTIVE_SESSIONS:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="This session is closed or already has a voice connection.")
+        return
+    _ACTIVE_SESSIONS.add(session_id)
     try:
+        await websocket.accept()
         await run_pipecat_interview(websocket, session_id)
     except WebSocketDisconnect:
         logger.info("Voice client disconnected during startup for session %s", session_id)
@@ -43,3 +50,10 @@ async def voice_interview_ws(websocket: WebSocket):
         except RuntimeError:
             # The client may already have closed the connection.
             pass
+
+    finally:
+        _ACTIVE_SESSIONS.discard(session_id)
+        try:
+            end_session(session_id, reason="disconnected")
+        except Exception:
+            logger.exception("Voice session disposal failed session=%s", session_id)

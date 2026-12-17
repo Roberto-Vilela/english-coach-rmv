@@ -15,7 +15,9 @@ improvements, non-implemented options, and product or technical follow-ups.
 - Persist runtime config to disk so it survives restarts.
 - Add `.env.example` to repo documenting `LLM_API_URL`, `LLM_MODEL`,
   `LLM_API_KEY`, `PUBLIC_WS_BASE_URL`.
-- Add writing analysis templates to the Settings page Prompts editor.
+- ~~Add writing analysis templates to the Settings page Prompts editor.~~
+  Removed 2026-09-30: there is no prompt editor in the UI by decision; writing
+  templates are files in `prompts/writing_coach/`.
 
 ## Entry Template
 

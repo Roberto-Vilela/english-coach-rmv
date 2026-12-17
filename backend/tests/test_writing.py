@@ -1,3 +1,4 @@
+import pytest
 from unittest.mock import patch
 
 from app.models.session import WritingSession
@@ -54,11 +55,16 @@ def test_analyze_text_repairs_non_json_with_second_call():
     assert result["corrected_text"] == "I go to school."
 
 
-def test_analyze_text_degrades_gracefully_after_two_failures():
+def test_analyze_text_reports_failure_instead_of_inventing_zero_score():
     session = WritingSession(text="Hello", prompt_type="base")
     with patch("app.services.writing_coach.call_llm", return_value="still not json") as mock:
-        result = analyze_text(session)
+        with pytest.raises(ValueError, match="usable writing analysis"):
+            analyze_text(session)
     assert mock.call_count == 2
-    assert result["corrected_text"] == ""
-    assert result["corrections"] == []
-    assert result["overall_score"] == 0
+
+
+def test_partial_json_is_not_presented_as_a_scored_analysis():
+    session = WritingSession(text="Hello", prompt_type="base")
+    with patch("app.services.writing_coach.call_llm", return_value='{"summary":"OK"}'):
+        with pytest.raises(ValueError, match="usable writing analysis"):
+            analyze_text(session)

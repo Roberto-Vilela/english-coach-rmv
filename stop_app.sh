@@ -8,7 +8,12 @@ echo "  🛑 Parando English Coach RMV..."
 echo "====================================================="
 
 # Para o backend (porta 17400)
-BACKEND_PID=$(lsof -ti:17400 2>/dev/null)
+# NOTA: usamos `ss` e não `lsof` — neste ambiente `lsof -ti:17400` retorna
+# vazio com exit 0 mesmo com o processo na porta (o kill nunca acontecia).
+backend_pids() {
+    ss -ltnp 2>/dev/null | awk '$4 ~ /:17400$/ {print}' | grep -oP '(?<=pid=)\d+' | sort -u
+}
+BACKEND_PID=$(backend_pids || true)
 if [ -n "$BACKEND_PID" ]; then
     kill $BACKEND_PID 2>/dev/null
     echo "  ✅ Backend (porta 17400) parado"

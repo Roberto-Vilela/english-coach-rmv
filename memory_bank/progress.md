@@ -15,7 +15,11 @@ If work fits more than one area, this file keeps only the short summary and
 points to the primary detailed file. Secondary files should receive short
 cross-links when useful.
 
-## Latest Work — Conversational Controller Overhaul (2026-09-22, code done + suite green, live voice validation pending)
+## Latest Work — Ícones do menu COSMIC + launcher start/stop (2026-10-07, validado pelo usuário)
+
+- **Ícones COSMIC**: `Icon=` dos 2 `.desktop` trocado para caminho absoluto (o lookup temático falhava sem `hicolor/index.theme`) e criado `english-coach-rmv-stop.svg` distinto para a entrada "Parar" (antes ambas usavam o mesmo SVG). **Launcher**: `lsof` cego na porta 17400 (`vazio com exit 0`) trocado por helper `backend_pids()` com `ss` em `start_app.sh`/`stop_app.sh`, loop de espera + SIGKILL, e `trap` com SIGHUP (fim dos backends órfãos que derrubavam o start com `set -e`). Usuário validou no menu: Iniciar sobe + abre navegador, Para encerra. Detalhes em `bugs.md`.
+
+## Previous Work — Conversational Controller Overhaul (2026-09-22, code done + suite green, live voice validation pending)
 
 - **Structured envelope enforced**: model JSON (`intent/answer_quality/advance/spoken_response/memory_updates`) is parsed; only `spoken_response` reaches TTS. Reasoning preambles and raw JSON are stripped (the exact leak seen in live log `e3fcff9615ea`).
 - **Counters**: only `advance=true` increments `completed_question_count`; repeat/retry never consume a question; repeat returns `current_question` without recording a user turn; punitive 3-poor-answers ending removed; timeout restores phase/signals/topics via snapshot.
@@ -27,9 +31,11 @@ cross-links when useful.
 - **Turnos de ajuda (2026-09-22, validado)**: dúvida não consome tentativa nem alimenta escalada; retomada da pergunta atual garantida; suite 51 passed; scoped ruff só com códigos preexistentes.
 - **Ack ancorado + closing explicativo (2026-09-22, validado)**: avanço com citação real quando o modelo ignora a resposta; encerramento falado com fatos da sessão; painel com exemplos; suite 56 passed; frontend build verde.
 - **Coaching garantido (2026-09-22, validado)**: ack incondicional com evidência; micro-correção determinística no retry; dedupe da abertura; suite 60 passed; lint só preexistentes.
+- **Pós-wipe + latência/rubrica/exemplo (2026-09-23, validado)**: fail-fast 410/404, strip de rubrica com terminador, example-request; suite 49 passed; ruff limpo de novos.
 - **Sistema no ar (2026-09-22 19h)**: backend 17400 + frontend 5174 subidos do tree atual (commit 737b9fa); `/api/health/llm` online (nvidia, `openai/gpt-oss-20b`); `start_app.sh` com limpeza de restos, banner de versão e `xdg-open`. Aguardando validação por voz.
 - **Restart limpo (noite 22/09)**: backend+frontend derrubados e subidos do zero com o código atual; provedor agora **local online** (`Gemma4-E2B`); pronto para o teste de voz (ack + closing).
 - **Incidente `git clean -fdx` (23/09)**: outro agente apagou todos os arquivos untracked (voz, sessão, personas, testes, páginas). Proteção: backup tar + commit `be69ef9`. Reconstrução validada: backend importa, **pytest 46 passed**, lint limpo nos recriados, frontend build verde. Detalhes em `backend.md`, `frontend.md`, `bugs.md`.
+- **Reconstrução commitada e validada (23/09)**: commit `f3818ec`; usuário validou **46 passed** + build verde; backend roda no `python3` do sistema (`venv_backend` foi levado no wipe); `start/stop_app.sh` recriados com fallback de interpretador. Voz ao vivo: pendente.
 - **Frontend build green** (2026-09-22): 4 type-only fixes (`vite-env.d.ts`, `persona_id` type, unused var, shared `InterviewPrepareResponse`). Full record in `frontend.md`; transfer doc of the 2nd failure in `frontend_build_persona_id.md`.
 - **Still pending human validation**: `ruff check .`, frontend `npm run build`, and the 11-step live voice script (needs a reachable LLM provider — NVIDIA 404 + local offline invalidated earlier sessions).
 
@@ -60,12 +66,14 @@ cross-links when useful.
   serialized LLM calls via `asyncio.to_thread` + per-session lock, manual turn
   mode, practice mode, and a dynamic LLM health check. Detailed state in
   `backend.md`.
-- Runtime LLM config + prompt editing via Settings page (new, 2026-07-15).
+- Runtime LLM config via Settings page (2026-07-15). There is **no prompt
+  editor**: prompts are files under `prompts/`. The legacy runtime prompt
+  override is inert (write-only) — decision 2026-09-30 in `frontend.md`.
 - Writing coach prompts now load from `prompts/writing_coach/*.txt` templates.
 - Frontend is a working Vite/React app (port 5174) with voice interview UI,
   WebGL shader background, Three.js audio visualizer, practice-mode card grid,
-  real LLM status badge, answer countdown, and Settings page (LLM Provider +
-  Prompts tabs). Detail in `frontend.md`.
+  real LLM status badge, answer countdown, and Settings page (LLM provider
+  only — no prompts tab). Detail in `frontend.md`.
 - Linter/formatter configured (ruff, `backend/pyproject.toml`).
 - kokoro-onnx pinned in `backend/requirements.txt`.
 - Workflow checkpoint rules validated in `workflow_rules.md`.
@@ -85,7 +93,8 @@ cross-links when useful.
   INFO-log visibility; added answer time budget, practice mode, LLM health
   check; fixed sidebar double-margin layout bug; rewrote coaching prompt.
   Full records in `bugs.md`, `backend.md`, and `frontend.md`.
-- 2026-07-15: added Settings page (LLM Provider config + Prompts editor),
+- 2026-07-15: added Settings page (LLM Provider config; the Prompts editor was
+  later dropped — 2026-09-30),
   runtime config system, VAD stuck-listening timeout fix, UI flip fix,
   writing coach prompt wiring, ruff linting config. Full records in
   `backend.md`, `frontend.md`, `bugs.md`.

@@ -5,17 +5,21 @@ from typing import Any
 
 from fastapi import WebSocket
 
-from app.core.config import settings
-from app.services.interview_coach import (
+from ..core.config import settings
+from ..services.interview_coach import (
     DEFAULT_SILENCE_CHECKIN,
+    RECOVERY_MESSAGE,
     _parse_custom_items,
     generate_silence_checkin,
     get_session,
     record_fallback_turn,
     record_opening_turn,
     respond,
+    recovery_message,
+    end_session,
 )
-from app.voice.processors import (
+from .lifecycle import VoiceLifecycle
+from .processors import (
     ANSWER_HARD_LIMIT_SECS,
     ANSWER_SILENCE_SECS,
     LLM_CALL_TIMEOUT_SECS,
@@ -26,6 +30,7 @@ from app.voice.processors import (
     InterviewResponseProcessor,
     MicGateProcessor,
     SpeechWindow,
+    TranscriptionTimingProcessor,
     sanitize_for_tts,
     split_for_tts,
 )
@@ -81,7 +86,7 @@ def _build_opening_message(session_id: str) -> str:
 
     return (
         f"Hello. I'm your interview coach. I see you're applying for {role}. "
-        "Let's start with a brief introduction about your background and why you're interested."
+        "Could you briefly introduce your background and why you want this role?"
     )
 
 
@@ -135,6 +140,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
         ),
     )
 
+    models_started = time.monotonic()
     logger.info("Loading Whisper STT model for session %s", session_id)
     try:
         stt = await asyncio.wait_for(
@@ -169,21 +175,25 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             "the Pipecat cache (see backend logs)."
         ) from None
 
-    logger.info("Pipecat voice services are ready for session %s", session_id)
+    logger.info("Voice services ready session=%s loading_seconds=%.2f", session_id, time.monotonic() - models_started)
 
     speech_window = SpeechWindow()
     answer_timer = AnswerTimer()
     hard_cap_task_ref: list[Any] = [None]
     silence_task_ref: list[Any] = [None]
     disconnected_ref: list[bool] = [False]
+    lifecycle = VoiceLifecycle()
     respond_lock = asyncio.Lock()
 
     mic_gate = MicGateProcessor(session_id, speech_window)
 
     def _begin_bot_turn(text: str, arm_answer_timer: bool = True) -> str:
+        if not lifecycle.connected:
+            return ""
         is_escalation = _is_escalation_text(text)
         text = sanitize_for_tts(text)
         tts_dur = InterviewResponseProcessor.estimate_duration(text)
+        logger.info("Speech queued session=%s words=%d estimated_audio_seconds=%.2f", session_id, len(text.split()), tts_dur)
         now = time.monotonic()
         speech_window.last_response_sent_at = now
         # mic_mute_dur gates RAW mic audio only and must cover the estimated
@@ -198,10 +208,10 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
         response_processor._last_bot_text = text
 
         prev_task = hard_cap_task_ref[0]
-        if prev_task is not None and not prev_task.done():
+        if prev_task is not None and not prev_task.done() and prev_task is not asyncio.current_task():
             prev_task.cancel()
         prev_silence = silence_task_ref[0]
-        if prev_silence is not None and not prev_silence.done():
+        if prev_silence is not None and not prev_silence.done() and prev_silence is not asyncio.current_task():
             prev_silence.cancel()
 
         answer_timer.turn_id += 1
@@ -210,7 +220,9 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
         answer_timer.latest_partial_text = ""
         answer_timer.last_user_speech_at = now
 
-        if turn_mode == "manual" or not arm_answer_timer or disconnected_ref[0]:
+        if turn_mode == "manual" or not arm_answer_timer or disconnected_ref[0] or (
+            get_session(session_id) and get_session(session_id).pending_response_id
+        ):
             # A disconnected client must never get a freshly re-armed
             # watchdog: without this guard, _hard_cap_watchdog's own
             # nudge-and-rearm cycle below keeps recreating itself forever,
@@ -241,6 +253,13 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
 
         return text
 
+    async def _send_message(payload) -> None:
+        await lifecycle.send(worker.rtvi.send_server_message, payload)
+
+    async def _queue_speech(spoken: str) -> None:
+        if lifecycle.connected and spoken:
+            await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+
     response_processor = InterviewResponseProcessor(
         session_id=session_id,
         speech_window=speech_window,
@@ -250,6 +269,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
         worker=None,
         begin_bot_turn=_begin_bot_turn,
         turn_mode=turn_mode,
+        lifecycle=lifecycle,
     )
 
     pipeline = Pipeline(
@@ -257,6 +277,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             transport.input(),
             mic_gate,
             vad,
+            TranscriptionTimingProcessor(answer_timer),
             stt,
             response_processor,
             tts,
@@ -286,7 +307,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             return
 
         current_session = get_session(session_id)
-        if not current_session or current_session.status == "completed" or turn_mode == "manual":
+        if not current_session or current_session.status == "completed" or current_session.pending_response_id or turn_mode == "manual":
             return
 
         async with respond_lock:
@@ -314,7 +335,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
                 )
                 record_fallback_turn(session_id, nudge)
                 spoken = _begin_bot_turn(nudge, arm_answer_timer=True)
-                await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+                await _queue_speech(spoken)
                 return
 
             coaching_hint = (
@@ -327,23 +348,24 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             llm_started_at = time.monotonic()
             session = None
             try:
-                session = await asyncio.wait_for(
+                session = await lifecycle.run(
                     respond(session_id, partial_text, coaching_hint=coaching_hint),
                     timeout=LLM_CALL_TIMEOUT_SECS,
                 )
-                response_text = session.turns[-1].content if session.turns else ""
+                response_text = recovery_message(session) if session.response_error else (session.last_response_text if session.turns else "")
+                await _send_message({"type": "analysis-state", "recoverable": bool(session.response_error), "message": recovery_message(session)})
             except asyncio.TimeoutError:
                 logger.warning(
                     "Hard-cap LLM call timed out after %.0fs for session %s",
                     time.monotonic() - llm_started_at,
                     session_id,
                 )
-                response_text = "Let's pause there for a moment. Could you give me a brief, focused answer?"
-                record_fallback_turn(session_id, response_text)
+                response_text = RECOVERY_MESSAGE
+                await _send_message({"type": "analysis-state", "recoverable": True})
             except Exception:
                 logger.exception("Hard-cap response generation failed for session %s", session_id)
-                response_text = "Let's pause there for a moment. Could you give me a brief, focused answer?"
-                record_fallback_turn(session_id, response_text)
+                response_text = RECOVERY_MESSAGE
+                await _send_message({"type": "analysis-state", "recoverable": True})
             else:
                 logger.info(
                     "Hard-cap LLM call took %.1fs for session %s",
@@ -351,15 +373,15 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
                     session_id,
                 )
 
-            if answer_timer.turn_id != turn_id:
+            if answer_timer.turn_id != turn_id or not lifecycle.connected:
                 return
 
             if response_text:
                 session_completed = session is not None and session.status == "completed"
                 spoken = _begin_bot_turn(response_text, arm_answer_timer=not session_completed)
-                await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+                await _queue_speech(spoken)
                 if session_completed:
-                    await worker.rtvi.send_server_message({"type": "interview-completed"})
+                    await _send_message({"type": "interview-completed"})
 
     async def _silence_watchdog(turn_id: int, fire_at: float) -> None:
         delay = fire_at - time.monotonic()
@@ -373,7 +395,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             return
 
         current_session = get_session(session_id)
-        if not current_session or current_session.status == "completed" or turn_mode == "manual":
+        if not current_session or current_session.status == "completed" or current_session.pending_response_id or turn_mode == "manual":
             return
 
         if time.monotonic() - speech_window.last_response_sent_at < speech_window.mic_mute_dur:
@@ -402,7 +424,7 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             if answer_timer.turn_id != turn_id or disconnected_ref[0]:
                 return
             current_session = get_session(session_id)
-            if not current_session or current_session.status == "completed":
+            if not current_session or current_session.status == "completed" or current_session.pending_response_id:
                 return
             if answer_timer.last_user_speech_at >= answer_timer.turn_started_at:
                 return
@@ -437,20 +459,20 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
                     session_id,
                 )
 
-            if answer_timer.turn_id != turn_id:
+            if answer_timer.turn_id != turn_id or not lifecycle.connected:
                 return
             if not checkin_text:
                 checkin_text = DEFAULT_SILENCE_CHECKIN
 
             current_session = get_session(session_id)
             spoken = _begin_bot_turn(checkin_text, arm_answer_timer=current_session.status != "completed")
-            await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+            await _queue_speech(spoken)
 
     async def finalize_manual_turn() -> None:
-        if turn_mode != "manual":
+        if turn_mode != "manual" or not lifecycle.connected:
             return
         current_session = get_session(session_id)
-        if not current_session or current_session.status == "completed":
+        if not current_session or current_session.status == "completed" or current_session.pending_response_id:
             return
 
         try:
@@ -460,8 +482,9 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
 
         text = response_processor._manual_latest_text.strip() or answer_timer.latest_partial_text.strip()
         response_processor._manual_text_event.clear()
+        response_processor._manual_latest_text = ""
         if not text:
-            await worker.rtvi.send_server_message({"type": "manual-turn-empty"})
+            await _send_message({"type": "manual-turn-empty"})
             return
 
         async with respond_lock:
@@ -469,23 +492,26 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
             if not current_session or current_session.status == "completed":
                 return
             try:
-                current_session = await asyncio.wait_for(
+                current_session = await lifecycle.run(
                     respond(session_id, text),
                     timeout=LLM_CALL_TIMEOUT_SECS,
                 )
-                response_text = current_session.turns[-1].content if current_session.turns else ""
+                response_text = recovery_message(current_session) if current_session.response_error else (current_session.last_response_text if current_session.turns else "")
+                await _send_message({"type": "analysis-state", "recoverable": bool(current_session.response_error), "message": recovery_message(current_session)})
             except asyncio.TimeoutError:
-                response_text = "Sorry, that took me a bit longer than expected. Could you say that again?"
+                response_text = RECOVERY_MESSAGE
+                await _send_message({"type": "analysis-state", "recoverable": True})
             except Exception:
                 logger.exception("Manual interview response failed for session %s", session_id)
-                response_text = "I had trouble generating the next question. Please try that again."
+                response_text = RECOVERY_MESSAGE
+                await _send_message({"type": "analysis-state", "recoverable": True})
 
-            if not response_text:
+            if not lifecycle.connected or not response_text:
                 return
             spoken = _begin_bot_turn(response_text, arm_answer_timer=current_session.status != "completed")
-            await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+            await _queue_speech(spoken)
             if current_session.status == "completed":
-                await worker.rtvi.send_server_message({"type": "interview-completed"})
+                await _send_message({"type": "interview-completed"})
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport: Any, client: Any):
@@ -494,34 +520,72 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
     @worker.rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi: Any):
         nonlocal opening_sent
+        if not lifecycle.connected:
+            return
         logger.info("Pipecat client ready for session %s", session_id)
         if opening_sent:
             logger.info("Opening already sent for session %s", session_id)
             return
         opening_sent = True
-        opening_text = _build_opening_message(session_id)
+        restored = get_session(session_id)
+        if restored and restored.pending_response_id:
+            opening_text = recovery_message(restored)
+            await _send_message({
+                "type": "analysis-state", "recoverable": True, "message": opening_text,
+            })
+        elif restored and restored.turns:
+            opening_text = restored.current_question or restored.turns[-1].content
+        else:
+            opening_text = _build_opening_message(session_id)
         logger.info("Queueing opening speech for session %s", session_id)
-        record_opening_turn(session_id, opening_text)
+        if restored and not restored.turns:
+            record_opening_turn(session_id, opening_text)
         spoken = _begin_bot_turn(opening_text)
-        await worker.queue_frames([TTSSpeakFrame(text=chunk) for chunk in split_for_tts(spoken)])
+        await _queue_speech(spoken)
 
     @worker.rtvi.event_handler("on_client_message")
     async def on_client_message(rtvi: Any, message: Any):
+        if not lifecycle.connected:
+            return
+        if getattr(message, "type", "") == "retry-saved-answer":
+            async with respond_lock:
+                current = get_session(session_id)
+                if not current or current.status == "completed":
+                    return
+                result = await lifecycle.run(respond(session_id, "", retry_pending=True), timeout=LLM_CALL_TIMEOUT_SECS)
+                await _send_message({
+                    "type": "analysis-state", "recoverable": bool(result.response_error), "message": recovery_message(result),
+                })
+                text = recovery_message(result) if result.response_error else result.last_response_text
+                spoken = _begin_bot_turn(text, arm_answer_timer=result.status != "completed")
+                await _queue_speech(spoken)
+                if result.status == "completed":
+                    await _send_message({"type": "interview-completed"})
+            return
         if getattr(message, "type", "") != "manual-turn-complete":
             return
         logger.info("Manual turn completion requested for session %s", session_id)
         await finalize_manual_turn()
 
+    def _stop_voice() -> None:
+        if not lifecycle.connected:
+            return
+        lifecycle.close()
+        disconnected_ref[0] = True
+        answer_timer.turn_id += 1
+        for task in (hard_cap_task_ref[0], silence_task_ref[0]):
+            if task is not None and not task.done() and task is not asyncio.current_task():
+                task.cancel()
+        response_processor._manual_latest_text = ""
+        try:
+            end_session(session_id, reason="disconnected")
+        except Exception:
+            logger.exception("Disconnected session cleanup failed session=%s", session_id)
+
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport: Any, client: Any):
         logger.info("Pipecat client disconnected for session %s", session_id)
-        disconnected_ref[0] = True
-        prev_task = hard_cap_task_ref[0]
-        if prev_task is not None and not prev_task.done():
-            prev_task.cancel()
-        prev_silence = silence_task_ref[0]
-        if prev_silence is not None and not prev_silence.done():
-            prev_silence.cancel()
+        _stop_voice()
         await worker.cancel()
 
     @worker.event_handler("on_pipeline_error")
@@ -537,5 +601,8 @@ async def run_pipecat_interview(websocket: WebSocket, session_id: str):
 
     runner = WorkerRunner()
     logger.info("Running Pipecat pipeline for session %s; waiting for RTVI client-ready", session_id)
-    await runner.add_workers(worker)
-    await runner.run()
+    try:
+        await runner.add_workers(worker)
+        await runner.run()
+    finally:
+        _stop_voice()

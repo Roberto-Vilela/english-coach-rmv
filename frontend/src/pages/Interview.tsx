@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import ShaderBackground from '../components/ShaderBackground'
 import AudioVisualizer from '../components/AudioVisualizer'
@@ -31,6 +31,9 @@ export default function Interview() {
   const interview = useInterview()
   const voice = useVoiceWebSocket()
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const [sessionError, setSessionError] = useState<string | null>(null)
+  const reportRequestedRef = useRef<string | null>(null)
+  const [ending, setEnding] = useState(false)
   const [starting, setStarting] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
   const [report, setReport] = useState<InterviewReport | null>(null)
@@ -53,13 +56,17 @@ export default function Interview() {
 
   const handleStart = async (data: SetupData) => {
     setStarting(true)
+    setSessionError(null)
+    setReport(null)
+    setReportLoading(false)
+    setReportError(null)
+    reportRequestedRef.current = null
     try {
       const result = await interview.start(data)
       if (!result?.ws_url) return
       await voice.connect(result.ws_url, data.turnMode)
     } catch (error) {
-      // The voice hook stores the user-facing error shown by InterviewSetup.
-      console.error('Failed to start voice interview:', error)
+      setSessionError(error instanceof Error ? error.message : 'Could not start the interview. Check Settings and try again.')
     } finally {
       setStarting(false)
     }
@@ -70,15 +77,42 @@ export default function Interview() {
   }, [voice.messages])
 
   useEffect(() => {
-    if (voice.status !== 'completed' || !interview.sessionId || report || reportLoading) return
+    if (voice.status === 'completed') interview.complete()
+  }, [voice.status, interview.complete])
 
+  const finished = interview.status === 'completed' || voice.status === 'completed'
+  const loadReport = useCallback(async (sessionId: string) => {
     setReportLoading(true)
     setReportError(null)
-    getReport(interview.sessionId)
-      .then(setReport)
-      .catch(() => setReportError('The interview ended, but the final analysis could not be loaded.'))
-      .finally(() => setReportLoading(false))
-  }, [interview.sessionId, report, reportLoading, voice.status])
+    try {
+      const result = await getReport(sessionId)
+      if (reportRequestedRef.current === sessionId) setReport(result)
+    } catch {
+      if (reportRequestedRef.current === sessionId) setReportError('The report could not be loaded. Your session is saved. Try again below.')
+    } finally {
+      if (reportRequestedRef.current === sessionId) setReportLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!finished || !interview.sessionId || reportRequestedRef.current === interview.sessionId) return
+    reportRequestedRef.current = interview.sessionId
+    void loadReport(interview.sessionId)
+  }, [finished, interview.sessionId, loadReport])
+
+  const finishSession = async () => {
+    if (ending) return
+    setEnding(true)
+    setSessionError(null)
+    try {
+      await interview.end()
+      await voice.disconnect()
+    } catch {
+      setSessionError('The session could not be closed. Your history remains available; try again.')
+    } finally {
+      setEnding(false)
+    }
+  }
 
   const showSetup = (interview.status === 'idle' || interview.status === 'setup') &&
     !(voice.botReady || voice.status === 'opening' || voice.status === 'connecting')
@@ -91,7 +125,7 @@ export default function Interview() {
             onStart={handleStart}
             onPrepare={interview.prepare}
             loading={interview.loading || starting}
-            micError={voice.error}
+            micError={sessionError || voice.error}
           />
         </div>
       </>
@@ -178,14 +212,24 @@ export default function Interview() {
             <div ref={messagesEndRef} />
           </div>
 
-          {voice.status === 'completed' && (
+          {finished && (
             <div className="mt-5 rounded-2xl border border-primary/20 bg-surface-container-low/80 p-5 space-y-4">
               <div>
                 <p className="text-xs font-bold tracking-widest text-primary uppercase">Interview Analysis</p>
                 <h2 className="text-xl font-bold text-on-surface mt-1">Your coaching report</h2>
               </div>
               {reportLoading && <p className="text-sm text-on-surface-variant">Analyzing your interview...</p>}
-              {reportError && <p className="text-sm text-red-400">{reportError}</p>}
+              {reportError && <div role="alert"><p className="text-sm text-red-400">{reportError}</p>
+                <button type="button" disabled={reportLoading} onClick={() => interview.sessionId && void loadReport(interview.sessionId)} className="mt-2 underline">Retry report</button>
+              </div>}
+              <button type="button" className="underline" onClick={() => {
+                void voice.disconnect()
+                reportRequestedRef.current = null
+                setReport(null)
+                setReportError(null)
+                setReportLoading(false)
+                interview.reset()
+              }}>Start a new interview</button>
               {report && (
                 <div className="space-y-4 text-sm">
                   <p className="text-on-surface-variant">{report.overall_feedback}</p>
@@ -274,13 +318,18 @@ export default function Interview() {
           )}
         </motion.div>
 
-        <HUDPanel
+        {(sessionError || voice.error) && !finished && (
+          <div role="alert" className="w-full max-w-3xl rounded-xl border border-red-400/30 p-4 space-y-3">
+            <p>{sessionError || voice.error}</p>
+            {voice.recoveryRequired && voice.botReady && <button type="button" onClick={voice.retrySavedAnswer} className="px-4 py-2 rounded-lg bg-primary text-on-primary-container">Retry saved answer</button>}
+            {!voice.botReady && interview.sessionId && <button type="button" disabled={ending} className="underline" onClick={() => void finishSession()}>Finish and view report</button>}
+          </div>
+        )}
+        {!finished && <HUDPanel
           listening={voice.status === 'listening'}
-          onEndSession={() => {
-            void voice.disconnect()
-            void interview.end()
-          }}
-        />
+          ending={ending}
+          onEndSession={() => void finishSession()}
+        />}
       </div>
     </motion.div>
   )

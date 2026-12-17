@@ -45,7 +45,9 @@ ruff format .
   (`GET/PUT /api/llm/config`). Supports local, NVIDIA, OpenAI, custom providers.
 - **`.env` is gitignored**; `.env.example` documents required vars.
 - **Interview prompts** load fresh from `prompts/interview_coach/*.txt` on
-  every call; also editable via Settings page (runtime override).
+  every call. Editing is file-based only — **there is no prompt editor in the
+  UI** (the Settings "Prompts" tab was dropped by decision; the legacy runtime
+  prompt override is inert and must not be re-exposed).
 - **Writing prompts** load from `prompts/writing_coach/*.txt` with inline fallback.
 - **Voice pipeline** (`app/voice/pipecat_agent.py`; processors in
   `app/voice/processors.py`) has advanced features: hard-cap watchdog (90s),
@@ -56,6 +58,6 @@ ruff format .
 - **Linter + pytest**: ruff and pytest configured in `backend/pyproject.toml`
   (line-length 120).
 - **Frontend**: Vite/React 19 + TypeScript + Tailwind + Framer Motion + Three.js.
-  Pages: Dashboard, Interview (voice), Settings (LLM + Prompts), Writing.
+  Pages: Dashboard, Interview (voice), Settings (LLM provider only), Writing.
 - **Import style**: All `app.` packages use explicit relative imports — no
   `__init__.py` re-exports. Import from the direct module path.

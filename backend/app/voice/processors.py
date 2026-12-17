@@ -13,7 +13,17 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from app.services.interview_coach import _is_repeat_request, get_session, record_fallback_turn, respond
+from ..core.config import settings
+from ..services.coaching_policy import classify_user_intent
+from .lifecycle import VoiceLifecycle
+from ..services.interview_coach import (
+    RECOVERY_MESSAGE,
+    _is_repeat_request,
+    get_session,
+    respond,
+    recovery_message,
+    strip_rubric_lead,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +36,8 @@ ANSWER_SILENCE_SECS = 8.0
 VAD_STOP_SECS = 4.0
 VAD_START_SECS = 0.5
 VAD_MIN_VOLUME = 0.7
-LLM_CALL_TIMEOUT_SECS = 30.0
+# Outer guard allows the service's single configured budget to finish recovery.
+LLM_CALL_TIMEOUT_SECS = settings.interview_response_timeout + 2.0
 
 # Kokoro's phonemizer aligns phonemes to words one-for-one and gets confused
 # by punctuation that has no clean phonetic pause (colons introducing a list,
@@ -83,6 +94,9 @@ def sanitize_for_tts(text: str) -> str:
         candidate = "".join(spoken_chars).strip()
         if candidate:
             text = candidate
+    if re.search(r"thinking process|I need to respond as|<think", text, re.IGNORECASE):
+        return "The model response could not be used. Please check the model in Settings."
+    text = strip_rubric_lead(text)
     text = re.sub(r"`{3}.*?`{3}", " ", text, flags=re.DOTALL)
     text = re.sub(r"\{[^{}]*\}", " ", text)
     text = re.sub(
@@ -134,6 +148,21 @@ class AnswerTimer:
         self.latest_partial_text: str = ""
         self.last_user_speech_at: float = 0.0
         self.silence_nudges: int = 0
+        self.speech_ended_at: float | None = None
+
+
+class TranscriptionTimingProcessor(FrameProcessor):
+    """Measure final-transcript delay from VAD end, before STT runs."""
+
+    def __init__(self, answer_timer: AnswerTimer):
+        super().__init__(enable_direct_mode=True)
+        self._timer = answer_timer
+
+    async def process_frame(self, frame: Any, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if type(frame).__name__ == "VADUserStoppedSpeakingFrame":
+            self._timer.speech_ended_at = time.monotonic()
+        await self.push_frame(frame, direction)
 
 
 class MicGateProcessor(FrameProcessor):
@@ -164,6 +193,7 @@ class InterviewResponseProcessor(FrameProcessor):
         worker: Any,
         begin_bot_turn,
         turn_mode: str = "automatic",
+        lifecycle: VoiceLifecycle | None = None,
     ):
         super().__init__(enable_direct_mode=True)
         self._session_id = session_id
@@ -174,10 +204,15 @@ class InterviewResponseProcessor(FrameProcessor):
         self._worker = worker
         self._begin_bot_turn = begin_bot_turn
         self._turn_mode = turn_mode
+        self._lifecycle = lifecycle or VoiceLifecycle()
         self._seen_transcription_ids: set[int] = set()
         self._last_bot_text: str = ""
         self._manual_latest_text: str = ""
         self._manual_text_event = asyncio.Event()
+
+    async def _send_message(self, payload) -> None:
+        if self._worker is not None:
+            await self._lifecycle.send(self._worker.rtvi.send_server_message, payload)
 
     @staticmethod
     def estimate_duration(text: str) -> float:
@@ -232,6 +267,11 @@ class InterviewResponseProcessor(FrameProcessor):
     async def process_frame(self, frame: Any, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
+        if not self._lifecycle.connected and isinstance(
+            frame, (TranscriptionFrame, InterimTranscriptionFrame, TTSSpeakFrame)
+        ):
+            return
+
         if isinstance(frame, TTSSpeakFrame):
             self._last_bot_text = frame.text.strip()
 
@@ -275,7 +315,8 @@ class InterviewResponseProcessor(FrameProcessor):
                         self._session_id, text[:80],
                     )
                     return
-                is_repeat_request = _is_repeat_request(text)
+                priority_request = classify_user_intent(text) in {"end", "role_correction"}
+                is_repeat_request = _is_repeat_request(text) or priority_request
                 turn_id_at_start = self._answer_timer.turn_id
 
                 elapsed = time.monotonic() - self._speech_window.last_response_sent_at
@@ -317,21 +358,29 @@ class InterviewResponseProcessor(FrameProcessor):
                     "Transcribed user utterance for session %s: %s",
                     self._session_id, text,
                 )
+                ended_at = self._answer_timer.speech_ended_at
+                logger.info(
+                    "Final transcript session=%s frame=%s words=%d after_vad_seconds=%s",
+                    self._session_id, frame.id, len(text.split()),
+                    round(time.monotonic() - ended_at, 2) if ended_at else "unknown",
+                )
                 self._answer_timer.last_user_speech_at = time.monotonic()
 
-                if self._turn_mode == "manual":
-                    self._manual_latest_text = text
+                if self._turn_mode == "manual" and not priority_request:
+                    self._manual_latest_text = f"{self._manual_latest_text} {text}".strip()
                     self._manual_text_event.set()
                     await self.push_frame(frame, direction)
                     return
 
                 current_session = get_session(self._session_id)
+                if current_session and current_session.pending_response_id and not priority_request:
+                    return
                 if current_session and current_session.status == "completed":
                     logger.info("Ignoring transcript after completed session %s", self._session_id)
                     return
 
                 async with self._respond_lock:
-                    if turn_id_at_start != self._answer_timer.turn_id:
+                    if not self._lifecycle.connected or turn_id_at_start != self._answer_timer.turn_id:
                         logger.info(
                             "Skipping stale finalized transcript for session %s "
                             "(turn closed while waiting for the response lock): \"%s\"",
@@ -353,32 +402,31 @@ class InterviewResponseProcessor(FrameProcessor):
                     llm_started_at = time.monotonic()
                     session = None
                     try:
-                        session = await asyncio.wait_for(
-                            respond(self._session_id, text, coaching_hint=coaching_hint),
+                        session = await self._lifecycle.run(
+                            respond(self._session_id, text, coaching_hint=coaching_hint, turn_id=str(frame.id)),
                             timeout=LLM_CALL_TIMEOUT_SECS,
                         )
-                        response_text = session.turns[-1].content if session.turns else ""
+                        response_text = recovery_message(session) if session.response_error else (session.last_response_text if session.turns else "")
+                        await self._send_message({
+                            "type": "analysis-state", "recoverable": bool(session.response_error),
+                            "turn_id": session.pending_response_id,
+                            "message": recovery_message(session),
+                        })
                     except asyncio.TimeoutError:
                         logger.warning(
                             "LLM call timed out after %.0fs for session %s",
                             time.monotonic() - llm_started_at,
                             self._session_id,
                         )
-                        response_text = (
-                            "Sorry, that took me a bit longer than expected. "
-                            "Could you say that again?"
-                        )
-                        record_fallback_turn(self._session_id, response_text)
+                        response_text = RECOVERY_MESSAGE
+                        await self._send_message({"type": "analysis-state", "recoverable": True})
                     except Exception:
                         logger.exception(
                             "Interview response generation failed for session %s",
                             self._session_id,
                         )
-                        response_text = (
-                            "I had trouble generating the next question. "
-                            "Please try that again."
-                        )
-                        record_fallback_turn(self._session_id, response_text)
+                        response_text = RECOVERY_MESSAGE
+                        await self._send_message({"type": "analysis-state", "recoverable": True})
                     else:
                         logger.info(
                             "LLM call took %.1fs for session %s",
@@ -386,13 +434,16 @@ class InterviewResponseProcessor(FrameProcessor):
                             self._session_id,
                         )
 
-                    if turn_id_at_start != self._answer_timer.turn_id:
+                    if not self._lifecycle.connected or turn_id_at_start != self._answer_timer.turn_id:
                         logger.info(
                             "Discarding stale LLM response for session %s "
                             "(turn already closed by timeout while waiting "
                             "on the LLM): \"%s\"",
                             self._session_id, response_text[:80],
                         )
+                        return
+
+                    if session and session.completion_reason in {"manual", "disconnected"}:
                         return
 
                     if response_text:
@@ -406,15 +457,17 @@ class InterviewResponseProcessor(FrameProcessor):
                         session_completed = session is not None and session.status == "completed"
                         spoken_text = self._begin_bot_turn(
                             response_text,
-                            arm_answer_timer=not session_completed,
+                            arm_answer_timer=not session_completed and not (session and session.pending_response_id),
                         )
                         await self.push_frame(frame, direction)
                         for chunk in split_for_tts(spoken_text):
+                            if not self._lifecycle.connected:
+                                return
                             await self.push_frame(
                                 TTSSpeakFrame(text=chunk), FrameDirection.DOWNSTREAM
                             )
                         if session_completed:
-                            await self._worker.rtvi.send_server_message(
+                            await self._send_message(
                                 {"type": "interview-completed"}
                             )
                         return
