@@ -6,10 +6,12 @@ rules.
 
 `progress.md` should only link here with a short summary after validation.
 
-## Current State (updated 2026-10-15)
+## Current State (updated 2026-12-16)
 
 - FastAPI app in `backend/app/main.py` mounts **six** routers: `interview`,
   `voice_interview`, `writing`, `llm_config`, `openai_voice`, and `logs`.
+  `GET /api/health` returns `build_status()` from `app/core/build_info.py`
+  (`coach_revision`, `source_revision`, `restart_required`, `started_at`).
 - Backend must run on port **17400** (no `--reload` with voice — it drops WS).
   The frontend's Vite dev server proxies `/api` to `http://127.0.0.1:17400`
   (see `frontend/vite.config.ts`).
@@ -21,12 +23,33 @@ rules.
   in `app/core/config.py`), with **runtime overrides** via `GET/PUT /api/llm/config`.
   The Settings page in the frontend allows selecting provider, URL, API key,
   and model — all applied without restart.
+- **Providers (2026-11-09, awaiting human validation)**: `app/services/provider_adapters.py`
+  adds Google Gemini and OpenCode 2.x adapters; `app/services/chatgpt_auth.py`
+  adds ChatGPT account OAuth (state/nonce/PKCE, JWKS ID-token check, tokens at
+  `backend/data/chatgpt_connection.json` 0600, `PyJWT[crypto]>=2.10,<3`).
+  Reports use `INTERVIEW_REPORT_TIMEOUT` (default 90 s, max 110 s) via
+  `llm_client.get_report()`. See `docs/LLM_PROVIDERS.md` and
+  `docs/REPORT_TIMEOUT_VALIDATION.md`.
+- **Coach policy (2026-10-29/30, awaiting human validation)**:
+  `services/coaching_policy.py` (help intent classification with 10 categories
+  × 6 examples, objective taxonomy/budget, repeat guard),
+  `services/candidate_memory.py` (reviewed profile SQLite table, browser
+  capability hash, deterministic resume suggestions), `app/models/candidate_memory.py`,
+  pending-help state in `interview_coach.py` (`pending_help_intent`/`question`,
+  translation language screening), resume disposal in `models/interview.py`
+  (`discard_resume`, `resume_discarded_at`) and audit only after commit in
+  `db/session_store.py`, voice disconnect lifecycle in `app/voice/lifecycle.py`.
+  See `docs/COACH_MEMORY_VALIDATION_2026-10-30.md`,
+  `docs/COACH_SESSION_CONTROL_VALIDATION_2026-10-30.md`,
+  `docs/RESUME_DISPOSAL_VALIDATION_2026-10-30.md`, and
+  `docs/COMPARACAO_OUTUBRO_2026-12-16.md` (October × today comparison).
 - Voice interview pipeline (`app/voice/pipecat_agent.py`, 701 lines) uses
   Pipecat 1.5.0 with advanced features:
-  - `WhisperSTTService(settings=WhisperSTTService.Settings(model="medium"),
-    device="cpu", compute_type="int8")` — CPU to avoid GPU VRAM contention
-    with `llama-server`; `settings=` used to avoid the deprecated `model=`
-    ctor arg (Pipecat 1.5.0)
+  - `WhisperSTTService(settings=WhisperSTTService.Settings(model="small"),
+    device="cpu", compute_type="int8")` — canonical value is `small` per
+    `backend/.env.example` (older notes said "medium"); CPU to avoid GPU VRAM
+    contention with `llama-server`; `settings=` used to avoid the deprecated
+    `model=` ctor arg (Pipecat 1.5.0)
   - `KokoroTTSService` (local ONNX, voice `af_heart`)
   - `SileroVADAnalyzer` with `start_secs=0.5`, `stop_secs=4.0` (raised from
     2.5 on 2026-07-20 to stop answers being cut on natural pauses),

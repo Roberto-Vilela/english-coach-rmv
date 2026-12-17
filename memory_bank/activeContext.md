@@ -1,12 +1,22 @@
 # Active Context: Current Work Focus
 
-## 1. Current Focus (updated 2026-10-15)
+## 1. Current Focus (updated 2026-12-16)
 Project is fully operational. Both backend (port 17400, no `--reload` with
 voice) and frontend (port 5174) run from the **root repo** — no split-copy
 divergence. The root `backend/app/voice/pipecat_agent.py` is the advanced
 version (hard-cap watchdog, MicGateProcessor, serialized LLM calls, manual
 turn mode, logging fixes, Whisper `small` CPU per `backend/.env.example`,
 Silero VAD with `stop_secs=4.0`).
+
+**Pending human validation (code complete, 29/10–09/11):** reviewed coaching
+memory + session control + resume disposal, help/translation state handling,
+multi-provider LLM (Gemini, ChatGPT account OAuth, OpenCode 2.x), and the
+separate report timeout (`INTERVIEW_REPORT_TIMEOUT=90`). Evidence and test
+steps: `docs/COACH_MEMORY_VALIDATION_2026-10-30.md`,
+`docs/COACH_SESSION_CONTROL_VALIDATION_2026-10-30.md`,
+`docs/RESUME_DISPOSAL_VALIDATION_2026-10-30.md`, `docs/LLM_PROVIDERS.md`,
+`docs/REPORT_TIMEOUT_VALIDATION.md`, comparison in
+`docs/COMPARACAO_OUTUBRO_2026-12-16.md`.
 
 The interview prompt was rewritten to fix two critical issues found in live
 testing:
@@ -54,7 +64,11 @@ testing:
 
 ## 3. Active Decisions & Considerations
 - **LLM Strategy**: Runtime config via Settings page overrides `.env`.
-  Supports local, NVIDIA, OpenAI, and custom OpenAI-compatible providers.
+  Supports NVIDIA, local, OpenAI API, Google Gemini, ChatGPT account (OAuth
+  local, credentials in ignored `backend/data/`), OpenCode 2.x and custom
+  OpenAI-compatible providers (`provider_adapters.py` / `chatgpt_auth.py`).
+  No silent provider fallback on failure; report calls use
+  `INTERVIEW_REPORT_TIMEOUT` (default 90 s, max 110 s).
 - **Voice Pipeline**: Pipecat 1.5.0, fully local. Whisper `small` CPU int8
   (canonical value in `backend/.env.example`; older Memory Bank notes said
   "medium" — kept `small` for lower CPU latency), Silero VAD

@@ -15,7 +15,13 @@ If work fits more than one area, this file keeps only the short summary and
 points to the primary detailed file. Secondary files should receive short
 cross-links when useful.
 
-## Latest Work — Ícones do menu COSMIC + launcher start/stop (2026-10-07, validado pelo usuário)
+## Latest Work — Outubro/Novembro 2026 (código feito, aguardando validação humana)
+
+- **Outubro (29–30/10)**: coach memory revisável (`coaching_policy`/`candidate_memory`), session control (build fingerprint em `/api/health`, `voice/lifecycle`, guard de objetivo, auditoria de descarte), descarte do currículo na conclusão — registros em `docs/COACH_MEMORY_VALIDATION_2026-10-30.md`, `docs/COACH_SESSION_CONTROL_VALIDATION_2026-10-30.md`, `docs/RESUME_DISPOSAL_VALIDATION_2026-10-30.md`. Falha de voz de 30/10 documentada em `falha_ajuda_traducao_coach_2026-10-30.md`.
+- **Novembro (07–09/11)**: ajuda/tradução com estado pendente e triagem de idioma, provedores Gemini/ChatGPT OAuth/OpenCode (`docs/LLM_PROVIDERS.md`, `PyJWT[crypto]`), `INTERVIEW_REPORT_TIMEOUT=90` (`docs/REPORT_TIMEOUT_VALIDATION.md`).
+- **Comparação outubro × hoje (16/12)**: `docs/COMPARACAO_OUTUBRO_2026-12-16.md`; README e Memory Bank alinhados. Nenhuma validação humana registrada para esses itens; testes/lint/build listados nos docs.
+
+## Previous Work — Ícones do menu COSMIC + launcher start/stop (2026-10-07, validado pelo usuário)
 
 - **Ícones COSMIC**: `Icon=` dos 2 `.desktop` trocado para caminho absoluto (o lookup temático falhava sem `hicolor/index.theme`) e criado `english-coach-rmv-stop.svg` distinto para a entrada "Parar" (antes ambas usavam o mesmo SVG). **Launcher**: `lsof` cego na porta 17400 (`vazio com exit 0`) trocado por helper `backend_pids()` com `ss` em `start_app.sh`/`stop_app.sh`, loop de espera + SIGKILL, e `trap` com SIGHUP (fim dos backends órfãos que derrubavam o start com `set -e`). Usuário validou no menu: Iniciar sobe + abre navegador, Para encerra. Detalhes em `bugs.md`.
 

@@ -10,6 +10,19 @@ client-side behavior, browser flows, frontend prompts, and frontend inputs.
 - `frontend/index.html` — Dashboard principal criado com Tailwind + design system Kinetic AI Coach
 - No frontend implementation has been validated yet (não testado em navegador)
 - Design system definido em `docs/DESIGN.md` — cores, tipografia, espaçamento, elevação e componentes.
+- **Updated 2026-12-16**: pages Dashboard, Interview (voice + report with
+  Retry report), Settings (LLM provider only — NVIDIA, local, OpenAI, Gemini,
+  ChatGPT account, OpenCode, custom), Writing and Logs. `InterviewSetup`
+  includes the **Your coaching memory** panel (`CandidateMemoryPanel.tsx`,
+  reviewed profile via browser capability). `Sidebar` shutdown sends
+  `X-Admin-Token` when `VITE_ADMIN_TOKEN` is set (`frontend/.env.example`).
+  Voice session shows a closed/disconnected state with Finish/report instead of
+  reconnect (no resume after network loss). Known open debts: unused hooks
+  (`useSpeechRecognition`, `useSpeechSynthesis`, `useBackendTTS`), unused
+  `three`/`@types/three`, no frontend lint/test scripts. See
+  `docs/COACH_MEMORY_VALIDATION_2026-10-30.md`, `docs/COACH_SESSION_CONTROL_VALIDATION_2026-10-30.md`,
+  `docs/LLM_PROVIDERS.md`, and `docs/COMPARACAO_OUTUBRO_2026-12-16.md` (all
+  awaiting human validation).
 
 ## Decision Record - Prompt editor (2026-09-30)
 
