@@ -66,7 +66,7 @@ were formatted. No tests, build, browser validation or backend restart ran.
 1. Run the selected backend regressions in a terminal:
 
    ```bash
-   cd '/mnt/projetos/English Coah - RMV/backend'
+   cd backend
    python3 -m pytest -q tests/test_resume_cleanup.py tests/test_turn_recovery.py tests/test_coaching_memory.py tests/test_conversational_flow.py
    ```
 
@@ -80,7 +80,7 @@ were formatted. No tests, build, browser validation or backend restart ran.
 2. Build the frontend:
 
    ```bash
-   cd '/mnt/projetos/English Coah - RMV/frontend'
+   cd frontend
    npm run build
    ```
 
@@ -102,7 +102,7 @@ were formatted. No tests, build, browser validation or backend restart ran.
    interview network requests. It prints only disposal state, not the resume:
 
    ```bash
-   cd '/mnt/projetos/English Coah - RMV/backend'
+   cd backend
    python3 -c 'import sys; from app.db.session_store import session_store; s=session_store.load(sys.argv[1]); print({"status":s.status,"resume_empty":s.user_profile=="","discarded_at":str(s.resume_discarded_at),"candidate_context_empty":not s.structured_context or not s.structured_context.candidate.experience_highlights})' YOUR_SESSION_ID
    ```
 

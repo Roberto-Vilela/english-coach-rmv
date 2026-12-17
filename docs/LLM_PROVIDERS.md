@@ -82,7 +82,7 @@ Por ser uma API experimental, versões futuras podem exigir ajuste do adaptador.
 1. Em um terminal, entre na pasta dedicada:
 
 ```bash
-cd "/mnt/projetos/English Coah - RMV/tools/opencode-coach"
+cd tools/opencode-coach
 opencode
 ```
 

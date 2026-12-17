@@ -135,7 +135,7 @@ syntax inspection alone does not validate the voice behavior.
 1. In a terminal run the selected backend regressions:
 
    ```bash
-   cd '/mnt/projetos/English Coah - RMV/backend'
+   cd backend
    python3 -m pytest -q tests/test_coach_session_control.py tests/test_coaching_memory.py tests/test_resume_cleanup.py tests/test_turn_recovery.py tests/test_conversational_flow.py
    ```
 
@@ -149,7 +149,7 @@ syntax inspection alone does not validate the voice behavior.
 2. Build the frontend:
 
    ```bash
-   cd '/mnt/projetos/English Coah - RMV/frontend'
+   cd frontend
    npm run build
    ```
 

@@ -80,7 +80,7 @@ Regressões/documentação:
 Abra um terminal e execute:
 
 ```bash
-cd '/mnt/projetos/English Coah - RMV/backend'
+cd backend
 python3 -m pytest -q
 python3 -m ruff check .
 ```
@@ -96,7 +96,7 @@ compare cada diagnóstico com o diff e envie a saída integral. Não execute
 Em outro terminal:
 
 ```bash
-cd '/mnt/projetos/English Coah - RMV/frontend'
+cd frontend
 npm run build
 ```
 
@@ -109,12 +109,12 @@ Use as entradas existentes “Parar” e “Iniciar” do app. Alternativamente,
 os processos antigos e inicie em terminais separados:
 
 ```bash
-cd '/mnt/projetos/English Coah - RMV/backend'
+cd backend
 python3 -m uvicorn app.main:app --port 17400
 ```
 
 ```bash
-cd '/mnt/projetos/English Coah - RMV/frontend'
+cd frontend
 npm run dev
 ```
 

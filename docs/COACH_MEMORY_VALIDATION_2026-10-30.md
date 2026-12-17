@@ -83,7 +83,7 @@ Python files were performed. `memory_bank/progress.md` has not been updated.
    Other existing tests may use their existing session fixture configuration.
 
    ```bash
-   cd '/mnt/projetos/English Coah - RMV/backend'
+   cd backend
    python3 -m pytest -q tests/test_coaching_memory.py tests/test_conversational_flow.py tests/test_turn_recovery.py
    ruff check app/services/coaching_policy.py app/services/candidate_memory.py app/models/candidate_memory.py tests/test_coaching_memory.py
    ```
@@ -95,7 +95,7 @@ Python files were performed. `memory_bank/progress.md` has not been updated.
 2. In the frontend terminal run:
 
    ```bash
-   cd '/mnt/projetos/English Coah - RMV/frontend'
+   cd frontend
    npm run build
    ```
 

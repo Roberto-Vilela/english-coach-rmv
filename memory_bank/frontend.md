@@ -108,7 +108,7 @@ Consulte-o obrigatoriamente antes de criar qualquer componente frontend.
   `memory_bank/bugs.md` (sidebar double-margin bug).
 
 **Operational note**: the frontend dev server runs from the **root repo**
-(`/mnt/projetos/English Coah - RMV/frontend`, port 5174). Backend also runs
+(`frontend/` no diretório raiz do projeto, port 5174). Backend also runs
 from the root repo — no split-copy divergence.
 
 ### 2026-07-15 — Settings page + bug fixes

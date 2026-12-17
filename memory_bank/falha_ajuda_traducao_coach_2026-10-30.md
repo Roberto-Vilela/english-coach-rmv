@@ -105,7 +105,7 @@ executou testes automaticamente em nenhuma destas etapas; apenas inspeção de
 sintaxe AST, formatação de arquivos novos/pequenos e revisão de whitespace.
 
 Novo anexo:
-`/home/dev_roberto_vilela_ai/.codex/attachments/6af1042a-8760-4f50-89fc-cf83fa432bc9/Pasted text.txt`
+`<user-home>/.codex/attachments/6af1042a-8760-4f50-89fc-cf83fa432bc9/Pasted text.txt`
 
 O próprio texto anexado avisa que foi truncado e mistura sessões antigas com a
 nova. O diagnóstico usa as linhas visíveis de `e5e5d00696de`, sem inferir o
